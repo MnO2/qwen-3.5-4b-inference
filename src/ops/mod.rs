@@ -1,10 +1,16 @@
 //! Shared MLX op helpers used across the forward pass.
 //!
-//! These wrap mlx-rs calls into the exact semantics the qwen35 architecture needs,
-//! mirroring the ggml ops in llama.cpp's `qwen35.cpp` / `delta-net-base.cpp`.
+//! Convention: **activations flow in f32**; weights are stored f16. `linear` casts the
+//! activation to f16 for the matmul (MLX accumulates in f32) and returns f32. Everything
+//! else (norms, softmax, the delta-net recurrence) runs in f32 for correctness.
+//!
+//! Mirrors the ggml ops in llama.cpp's `qwen35.cpp` / `delta-net-base.cpp`.
 
-use half::f16;
-use mlx_rs::{ops, Array, StreamOrDevice};
+use mlx_rs::{ops, Array, Dtype, StreamOrDevice};
+
+pub mod attention;
+pub mod delta;
+pub mod rope;
 
 /// Force an array into a contiguous row-major layout.
 ///
@@ -29,62 +35,66 @@ pub fn contiguous(a: &Array) -> Array {
     }
 }
 
-/// Linear projection `y = x @ W^T` (no bias).
+/// Cast to f32 (no-op if already f32).
+pub fn f32(x: &Array) -> Array {
+    if x.dtype() == Dtype::Float32 {
+        x.clone()
+    } else {
+        x.as_type::<f32>().unwrap()
+    }
+}
+
+/// Linear projection `y = x @ W^T` (no bias), returning f32.
 ///
-/// Weights are stored in ggml ne=[in, out] order, which becomes MLX shape [out, in]
-/// (row-major). We transpose to [in, out] for the matmul. MLX handles the strided
-/// (transposed) weight natively — no copy.
+/// Weights are stored in ggml ne=[in, out] order → MLX shape [out, in] (row-major).
+/// We transpose to [in, out] and matmul in the weight's dtype (f16), then upcast to f32.
 pub fn linear(x: &Array, w: &Array) -> Array {
     let wt = w.transpose_axes(&[1, 0]).unwrap(); // [out, in] -> [in, out]
-    x.matmul(&wt).unwrap()
+    let xc = x.as_type::<half::f16>().unwrap();
+    let y = xc.matmul(&wt).unwrap();
+    f32(&y)
 }
 
-/// RMSNorm: `x / sqrt(mean(x^2) + eps) * weight`.
-///
-/// `x` shape [..., d], `weight` shape [d]. Reduces over the last axis with keep_dims so the
-/// denominator broadcasts as [..., 1], and weight [d] broadcasts against [..., d] (numpy rules).
+/// RMSNorm over the last axis: `x / sqrt(mean(x^2) + eps) * weight`. Runs in f32.
 pub fn rms_norm(x: &Array, weight: &Array, eps: f32) -> Array {
+    let x = f32(x);
     let sq = x.square().unwrap();
     let mean = ops::mean_axis(&sq, -1, Some(true)).unwrap(); // [..., 1]
-    let eps_arr = Array::from_f32(eps);
-    let denom = ops::add(&mean, &eps_arr).unwrap().sqrt().unwrap();
-    let normed = ops::divide(x, &denom).unwrap();
-    ops::multiply(&normed, weight).unwrap()
+    let denom = ops::add(&mean, &Array::from_f32(eps)).unwrap().sqrt().unwrap();
+    let normed = ops::divide(&x, &denom).unwrap();
+    ops::multiply(&normed, &f32(weight)).unwrap()
 }
 
-/// L2-normalize along the last axis: `x / sqrt(sum(x^2) + eps)`.
+/// L2-normalize along the last axis: `x / sqrt(sum(x^2) + eps)`. Matches `ggml_l2_norm`.
 pub fn l2_norm(x: &Array, eps: f32) -> Array {
+    let x = f32(x);
     let sq = x.square().unwrap();
-    let sum = ops::sum_axis(&sq, -1, Some(true)).unwrap(); // [..., 1]
-    let eps_arr = Array::from_f32(eps);
-    let denom = ops::add(&sum, &eps_arr).unwrap().sqrt().unwrap();
-    ops::divide(x, &denom).unwrap()
+    let sum = ops::sum_axis(&sq, -1, Some(true)).unwrap();
+    let denom = ops::add(&sum, &Array::from_f32(eps)).unwrap().sqrt().unwrap();
+    ops::divide(&x, &denom).unwrap()
 }
 
-/// Gated norm: `rmsnorm(x, weight) * silu(gate)`.
-pub fn gated_norm(x: &Array, weight: &Array, gate: &Array, eps: f32) -> Array {
-    let normed = rms_norm(x, weight, eps);
-    let g = mlx_rs::nn::silu(gate).unwrap();
-    ops::multiply(&normed, &g).unwrap()
-}
-
-/// SiLU activation.
+/// SiLU activation (f32).
 pub fn silu(x: &Array) -> Array {
-    mlx_rs::nn::silu(x).unwrap()
+    let x = f32(x);
+    let s = mlx_rs::nn::sigmoid(&x).unwrap();
+    ops::multiply(&x, &s).unwrap()
 }
 
-/// Sigmoid.
+/// Sigmoid (f32).
 pub fn sigmoid(x: &Array) -> Array {
-    mlx_rs::nn::sigmoid(x).unwrap()
+    mlx_rs::nn::sigmoid(&f32(x)).unwrap()
 }
 
-/// Softplus.
+/// Softplus (f32): log(1 + exp(x)).
 pub fn softplus(x: &Array) -> Array {
-    mlx_rs::nn::softplus(x).unwrap()
+    mlx_rs::nn::softplus(&f32(x)).unwrap()
 }
 
-/// Convert an f32 slice to an f16 MLX array with the given shape.
-pub fn f32_to_f16_array(data: &[f32], shape: &[i32]) -> Array {
-    let v: Vec<f16> = data.iter().map(|x| f16::from_f32(*x)).collect();
-    Array::from_slice(&v, shape)
+/// SwiGLU FFN: `down(silu(gate(h)) * up(h))`. All matmuls via `linear`.
+pub fn swiglu_ffn(h: &Array, gate_w: &Array, up_w: &Array, down_w: &Array) -> Array {
+    let gate = linear(h, gate_w);
+    let up = linear(h, up_w);
+    let act = ops::multiply(&silu(&gate), &up).unwrap();
+    linear(&act, down_w)
 }

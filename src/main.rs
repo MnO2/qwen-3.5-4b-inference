@@ -1,98 +1,124 @@
-//! Phase 1: model load smoke test — load GGUF → f16 MLX arrays, verify shapes, embed + rmsnorm.
+//! qwen35 — Rust + MLX inference engine for Qwen3.5-4B (GGUF, IQ4_NL) on Apple Silicon.
+//!
+//! Subcommands:
+//!   (default) `validate` — greedy-generate the golden raw prompts and diff token streams.
+//!   `chat`               — interactive REPL.
 
+mod chatml;
+mod engine;
 mod gguf;
 mod model;
 mod ops;
+mod tokenizer;
 
+use engine::{greedy, Engine, Session};
 use gguf::reader::GgufFile;
 use model::ModelWeights;
+use tokenizer::Tokenizer;
+
+const DEFAULT_MODEL: &str = "bin/Qwen3.5-4B-IQ4_NL.gguf";
 
 fn main() {
-    let path = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "bin/Qwen3.5-4B-IQ4_NL.gguf".to_string());
-    println!("Loading {path} ...");
-    let g = GgufFile::open(&path).expect("open gguf");
-    let hp = model::HyperParams::from_gguf(&g);
-    println!(
-        "hparams: n_layer={} n_embd={} n_ff={} n_head={} n_head_kv={} head_dim={} n_rot={} vocab={}",
-        hp.n_layer, hp.n_embd, hp.n_ff, hp.n_head, hp.n_head_kv, hp.head_dim, hp.n_rot, hp.vocab
+    let mut args = std::env::args().skip(1);
+    let cmd = args.next().unwrap_or_else(|| "validate".to_string());
+    let model_path = args.next().unwrap_or_else(|| DEFAULT_MODEL.to_string());
+
+    match cmd.as_str() {
+        "validate" => cmd_validate(&model_path),
+        "chat" => cmd_chat(&model_path),
+        other => {
+            eprintln!("unknown subcommand: {other}\nusage: qwen35 [validate|chat] [model.gguf]");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Load the model + tokenizer and build an engine.
+fn load(model_path: &str) -> (Engine, Tokenizer) {
+    eprintln!("Loading {model_path} ...");
+    let g = GgufFile::open(model_path).expect("open gguf");
+    let tok = Tokenizer::from_gguf(&g);
+    let model = ModelWeights::load(&g);
+    eprintln!(
+        "Loaded: {} layers, vocab {}, eos {}",
+        model.layers.len(),
+        model.hparams.vocab,
+        model.hparams.eos_token_id
     );
-    println!(
-        "  ssm: d_conv={} d_state={} n_group={} dt_rank={} d_inner={} full_attn_interval={}",
-        hp.d_conv, hp.d_state, hp.n_group, hp.dt_rank, hp.d_inner, hp.full_attn_interval
+    (Engine::new(model), tok)
+}
+
+/// Greedy-generate `n` tokens from a raw (untemplated) prompt. Returns the generated token ids.
+fn generate_greedy(engine: &Engine, tok: &Tokenizer, prompt: &str, n: usize) -> Vec<u32> {
+    let mut session = Session::new(engine.hparams());
+    let prompt_ids = tok.encode(prompt);
+    let mut logits = engine.forward(&mut session, &prompt_ids);
+    let eos = engine.hparams().eos_token_id;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let next = greedy(&logits);
+        if next == eos {
+            break;
+        }
+        out.push(next);
+        logits = engine.forward(&mut session, &[next]);
+    }
+    out
+}
+
+fn cmd_validate(model_path: &str) {
+    let (engine, tok) = load(model_path);
+
+    // (prompt, n_predict, expected generated token ids) — from tests/golden/raw_*.json
+    let cases: &[(&str, usize, &[u32])] = &[
+        (
+            "The capital of France is",
+            12,
+            &[11751, 13, 198, 32, 13, 2912, 198, 33, 13, 3439, 198, 15666],
+        ),
+        (
+            "1, 2, 3, 4, 5, 6,",
+            12,
+            &[220, 22, 11, 220, 23, 11, 220, 24, 11, 220, 16, 15],
+        ),
+        (
+            "The meaning of life is",
+            16,
+            &[264, 3296, 421, 682, 978, 4439, 539, 1599, 1208, 6600, 3712, 13, 4188, 4267, 421, 279],
+        ),
+        (
+            "Once upon a time",
+            16,
+            &[11, 303, 264, 22960, 4128, 314, 4947, 11, 1017, 11815, 264, 1809, 314, 2545, 1324, 4627],
+        ),
+        (
+            "Translate to French: 'hello' -> ",
+            12,
+            &[109266, 271, 248068, 198, 90700, 8340, 25, 271, 16, 13, 220, 2972],
+        ),
+    ];
+
+    let mut all_ok = true;
+    for (prompt, n, expected) in cases {
+        eprintln!("\n=== prompt: {prompt:?} ===");
+        let got = generate_greedy(&engine, &tok, prompt, *n);
+        let ok = got == expected.to_vec();
+        all_ok &= ok;
+        eprintln!("  expected: {expected:?}");
+        eprintln!("  got:      {got:?}");
+        eprintln!("  text:     {:?}", tok.decode(&got));
+        eprintln!("  {}", if ok { "MATCH ✅" } else { "MISMATCH ❌" });
+    }
+    eprintln!(
+        "\n=== golden validation: {} ===",
+        if all_ok { "PASS ✅" } else { "FAIL ❌" }
     );
-    for il in 0..hp.n_layer {
-        let kind = if hp.is_recurrent(il) { "recr" } else { "full" };
-        print!("{kind} ");
-        if (il + 1) % 8 == 0 {
-            println!("(layers {}..{})", il - 7, il);
-        }
+    if !all_ok {
+        std::process::exit(1);
     }
-    println!();
+}
 
-    let m = ModelWeights::load(&g);
-    println!("=== loaded {} layers ===", m.layers.len());
-
-    // Verify token_embd shape
-    m.token_embd.eval().unwrap();
-    println!("token_embd shape: {:?}", m.token_embd.shape());
-
-    // Verify a recurrent layer (blk.0) and a full-attn layer (blk.3)
-    for (il, layer) in m.layers.iter().enumerate() {
-        if il != 0 && il != 3 {
-            continue;
-        }
-        match layer {
-            model::Layer::Recurrent(r) => {
-                println!("blk.{il} recurrent:");
-                r.attn_norm.eval().unwrap();
-                println!("  attn_norm: {:?}", r.attn_norm.shape());
-                r.wqkv.eval().unwrap();
-                println!("  wqkv: {:?}", r.wqkv.shape());
-                r.ssm_conv1d.eval().unwrap();
-                println!("  ssm_conv1d: {:?}", r.ssm_conv1d.shape());
-                r.ssm_a.eval().unwrap();
-                let a: &[f32] = r.ssm_a.as_slice();
-                println!("  ssm_a[0:4]: {:?}", &a[..4]);
-            }
-            model::Layer::FullAttn(f) => {
-                println!("blk.{il} full-attn:");
-                f.wq.eval().unwrap();
-                println!("  wq: {:?}", f.wq.shape());
-                f.wv.eval().unwrap();
-                println!("  wv: {:?}", f.wv.shape());
-                f.attn_q_norm.eval().unwrap();
-                println!("  attn_q_norm: {:?}", f.attn_q_norm.shape());
-            }
-        }
-    }
-
-    // Test embedding lookup: "The capital of France is" → token ids from golden
-    let ids = [464, 3238, 1446, 313, 374]; // placeholder — will verify with tokenizer later
-    let emb = m.embed(&ids);
-    emb.eval().unwrap();
-    println!("embed shape: {:?} (expect [5, 2560])", emb.shape());
-
-    // Test RMSNorm on the embedding
-    let normed = ops::rms_norm(&emb, &m.output_norm, hp.rms_eps);
-    normed.eval().unwrap();
-    println!("rms_norm shape: {:?} dtype={:?}", normed.shape(), normed.dtype());
-    let n_f32 = normed.as_type::<f32>().unwrap();
-    n_f32.eval().unwrap();
-    let n: &[f32] = n_f32.as_slice();
-    println!("rms_norm[0:4]: {:?}", &n[..4]);
-
-    // Test linear: embed @ wqkv^T for blk.0
-    if let model::Layer::Recurrent(r) = &m.layers[0] {
-        let qkv = ops::linear(&emb, &r.wqkv);
-        qkv.eval().unwrap();
-        println!("linear(embed, wqkv) shape: {:?} dtype={:?} (expect [5, 8192])", qkv.shape(), qkv.dtype());
-        let q_f32 = qkv.as_type::<f32>().unwrap();
-        q_f32.eval().unwrap();
-        let q: &[f32] = q_f32.as_slice();
-        println!("  qkv[0:4]: {:?}", &q[..4]);
-    }
-
-    println!("=== model load OK ===");
+fn cmd_chat(model_path: &str) {
+    let (engine, tok) = load(model_path);
+    chatml::repl(&engine, &tok);
 }

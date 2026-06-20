@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 bytemuck = "1.25.0"
+fancy-regex = "0.14"
 half = "2.7.1"
 memmap2 = "0.9.10"
 # MLX on Apple Silicon: `metal` + `accelerate`. Requires full Xcode (not just CLT)

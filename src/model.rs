@@ -213,13 +213,9 @@ impl ModelWeights {
                     ssm_alpha: load_tensor(g, get(g, &format!("{pfx}ssm_alpha.weight"))),
                     ssm_a: load_tensor_f32(g, get(g, &format!("{pfx}ssm_a"))),
                     ssm_dt_bias: load_tensor_f32(g, get(g, &format!("{pfx}ssm_dt.bias"))),
-                    ssm_conv1d: {
-                        // ggml: ne=[4, 8192] (d_conv, channels). MLX conv1d needs [C_out, k, C_in/groups].
-                        // For depthwise (groups=C), reshape [4, 8192] -> [8192, 4, 1].
-                        let raw = load_tensor_f32(g, get(g, &format!("{pfx}ssm_conv1d.weight")));
-                        // raw shape is [8192, 4] (reversed ne). Need [8192, 4, 1].
-                        raw.reshape(&[8192, 4, 1]).unwrap()
-                    },
+                    // ggml ne=[d_conv=4, channels=8192] → MLX-reversed [8192, 4] = [channel, k].
+                    // The per-token depthwise conv step indexes it directly as [channel, k].
+                    ssm_conv1d: load_tensor_f32(g, get(g, &format!("{pfx}ssm_conv1d.weight"))),
                     ssm_norm: load_tensor_f32(g, get(g, &format!("{pfx}ssm_norm.weight"))),
                     ssm_out: load_tensor(g, get(g, &format!("{pfx}ssm_out.weight"))),
                     post_attn_norm: load_tensor_f32(

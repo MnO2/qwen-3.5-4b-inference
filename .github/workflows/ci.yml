@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    # Apple Silicon runner — MLX is Metal-only and the engine targets Apple Silicon.
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Format check
+        run: cargo fmt --all --check
+
+      - name: Build
+        run: cargo build --release
+
+      # Unit tests: dequant block layouts, GGUF parse, byte-BPE tables. The model-dependent
+      # tests skip automatically when bin/Qwen3.5-4B-IQ4_NL.gguf is absent (it is gitignored
+      # and not present in CI). The end-to-end golden-vector check (`validate`) needs the model
+      # and must be run locally.
+      - name: Test
+        run: cargo test --release

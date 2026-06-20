@@ -28,15 +28,14 @@ pub fn run(engine: &Engine, tok: &Tokenizer, prompt: &str, n_predict: usize) {
     let prompt_n = prompt_ids.len();
     let eos = engine.hparams().eos_token_id;
 
-    eprintln!(
-        "bench: prompt_tokens={prompt_n}, n_predict={n_predict}\n  prompt: {prompt:?}"
-    );
+    eprintln!("bench: prompt_tokens={prompt_n}, n_predict={n_predict}\n  prompt: {prompt:?}");
 
     // Warm up MLX Metal kernels (first call compiles them) so timings are steady-state.
     {
         let mut warm = Session::new(engine.hparams());
         let l = engine.forward(&mut warm, &prompt_ids);
-        let _ = crate::engine::sampler::sample(&l, &params, &mut crate::engine::sampler::Rng::new(0));
+        let _ =
+            crate::engine::sampler::sample(&l, &params, &mut crate::engine::sampler::Rng::new(0));
         let _ = engine.forward(&mut warm, &[prompt_ids[0]]);
     }
 
@@ -93,7 +92,11 @@ pub fn run(engine: &Engine, tok: &Tokenizer, prompt: &str, n_predict: usize) {
     );
     println!(
         "decode throughput     : {:.1} tok/s",
-        if mean_itl > 0.0 { 1000.0 / mean_itl } else { 0.0 }
+        if mean_itl > 0.0 {
+            1000.0 / mean_itl
+        } else {
+            0.0
+        }
     );
     println!("E2EL                  : {:.1} ms", e2el_s * 1000.0);
     println!(

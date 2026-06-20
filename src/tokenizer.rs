@@ -220,11 +220,14 @@ impl Tokenizer {
             let mut min_rank: Option<u32> = None;
             let mut min_idx: Option<usize> = None;
             for i in 0..word.len() - 1 {
-                if let Some(&rank) = self.merge_ranks.get(&(word[i].clone(), word[i + 1].clone()))
-                    && (min_rank.is_none() || rank < min_rank.unwrap()) {
-                        min_rank = Some(rank);
-                        min_idx = Some(i);
-                    }
+                if let Some(&rank) = self
+                    .merge_ranks
+                    .get(&(word[i].clone(), word[i + 1].clone()))
+                    && (min_rank.is_none() || rank < min_rank.unwrap())
+                {
+                    min_rank = Some(rank);
+                    min_idx = Some(i);
+                }
             }
             let i = match min_idx {
                 Some(i) => i,

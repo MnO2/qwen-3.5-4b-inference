@@ -18,10 +18,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
-use tokio_stream::wrappers::UnboundedReceiverStream;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use crate::chatml::{self, Message};
 use crate::engine::sampler::SamplingParams;
@@ -83,11 +83,20 @@ fn worker_loop(engine: Engine, tok: Arc<Tokenizer>, jobs: StdReceiver<Job>) {
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 /// Build an OpenAI `chat.completion.chunk` JSON line.
-fn chunk_json(id: &str, model: &str, role: Option<&str>, content: Option<&str>, finish: Option<&str>) -> String {
+fn chunk_json(
+    id: &str,
+    model: &str,
+    role: Option<&str>,
+    content: Option<&str>,
+    finish: Option<&str>,
+) -> String {
     let mut delta = serde_json::Map::new();
     if let Some(r) = role {
         delta.insert("role".into(), json!(r));

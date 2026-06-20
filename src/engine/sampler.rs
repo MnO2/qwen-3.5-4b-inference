@@ -147,3 +147,30 @@ fn softmax(cand: &[(u32, f32)]) -> Vec<f32> {
     }
     exps
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rng_is_deterministic_and_in_range() {
+        let mut a = Rng::new(42);
+        let mut b = Rng::new(42);
+        for _ in 0..1000 {
+            let x = a.next_f32();
+            assert_eq!(x, b.next_f32(), "same seed must reproduce");
+            assert!((0.0..1.0).contains(&x), "next_f32 out of [0,1): {x}");
+        }
+        // different seeds diverge
+        assert_ne!(Rng::new(1).next_f32(), Rng::new(2).next_f32());
+    }
+
+    #[test]
+    fn softmax_sums_to_one() {
+        let cand = vec![(0u32, 3.0f32), (1, 1.0), (2, 0.0), (3, -2.0)];
+        let p = softmax(&cand);
+        let sum: f32 = p.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-6, "softmax sum = {sum}");
+        assert!(p[0] > p[1] && p[1] > p[2] && p[2] > p[3], "monotonic");
+    }
+}

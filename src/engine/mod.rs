@@ -5,7 +5,7 @@
 //! recurrent (delta-net) layers run token-by-token internally; the full-attention layers use a
 //! per-layer growing KV cache.
 
-use mlx_rs::{ops, Array};
+use mlx_rs::{Array, ops};
 
 pub mod sampler;
 
@@ -246,7 +246,13 @@ fn post_attn_norm_of(layer: &Layer) -> &Array {
     }
 }
 
-fn ffn_of(layer: &Layer) -> (&crate::model::Weight, &crate::model::Weight, &crate::model::Weight) {
+fn ffn_of(
+    layer: &Layer,
+) -> (
+    &crate::model::Weight,
+    &crate::model::Weight,
+    &crate::model::Weight,
+) {
     match layer {
         Layer::Recurrent(r) => (&r.ffn_gate, &r.ffn_up, &r.ffn_down),
         Layer::FullAttn(f) => (&f.ffn_gate, &f.ffn_up, &f.ffn_down),

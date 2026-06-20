@@ -48,10 +48,21 @@ fn main() {
     }
 }
 
-/// Load the model + tokenizer and build an engine.
+/// Load the model + tokenizer and build an engine. Exits with a friendly message on failure.
 fn load(model_path: &str) -> (Engine, Tokenizer) {
+    if !std::path::Path::new(model_path).exists() {
+        eprintln!("error: model file not found: {model_path}");
+        eprintln!("hint: place the GGUF at {DEFAULT_MODEL} or pass its path as the second arg.");
+        std::process::exit(1);
+    }
     eprintln!("Loading {model_path} ...");
-    let g = GgufFile::open(model_path).expect("open gguf");
+    let g = match GgufFile::open(model_path) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("error: failed to open GGUF {model_path}: {e}");
+            std::process::exit(1);
+        }
+    };
     let tok = Tokenizer::from_gguf(&g);
     let model = ModelWeights::load(&g);
     eprintln!(
@@ -101,17 +112,25 @@ fn cmd_validate(model_path: &str) {
         (
             "The meaning of life is",
             16,
-            &[264, 3296, 421, 682, 978, 4439, 539, 1599, 1208, 6600, 3712, 13, 4188, 4267, 421, 279],
+            &[
+                264, 3296, 421, 682, 978, 4439, 539, 1599, 1208, 6600, 3712, 13, 4188, 4267, 421,
+                279,
+            ],
         ),
         (
             "Once upon a time",
             16,
-            &[11, 303, 264, 22960, 4128, 314, 4947, 11, 1017, 11815, 264, 1809, 314, 2545, 1324, 4627],
+            &[
+                11, 303, 264, 22960, 4128, 314, 4947, 11, 1017, 11815, 264, 1809, 314, 2545, 1324,
+                4627,
+            ],
         ),
         (
             "Translate to French: 'hello' -> ",
             12,
-            &[109266, 271, 248068, 198, 90700, 8340, 25, 271, 16, 13, 220, 2972],
+            &[
+                109266, 271, 248068, 198, 90700, 8340, 25, 271, 16, 13, 220, 2972,
+            ],
         ),
     ];
 

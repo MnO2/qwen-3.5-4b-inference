@@ -6,7 +6,7 @@
 //!
 //! Mirrors the ggml ops in llama.cpp's `qwen35.cpp` / `delta-net-base.cpp`.
 
-use mlx_rs::{ops, Array, Dtype, StreamOrDevice};
+use mlx_rs::{Array, Dtype, StreamOrDevice, ops};
 
 pub mod attention;
 pub mod delta;
@@ -60,7 +60,10 @@ pub fn rms_norm(x: &Array, weight: &Array, eps: f32) -> Array {
     let x = f32(x);
     let sq = x.square().unwrap();
     let mean = ops::mean_axis(&sq, -1, Some(true)).unwrap(); // [..., 1]
-    let denom = ops::add(&mean, &Array::from_f32(eps)).unwrap().sqrt().unwrap();
+    let denom = ops::add(&mean, &Array::from_f32(eps))
+        .unwrap()
+        .sqrt()
+        .unwrap();
     let normed = ops::divide(&x, &denom).unwrap();
     ops::multiply(&normed, &f32(weight)).unwrap()
 }
@@ -70,7 +73,10 @@ pub fn l2_norm(x: &Array, eps: f32) -> Array {
     let x = f32(x);
     let sq = x.square().unwrap();
     let sum = ops::sum_axis(&sq, -1, Some(true)).unwrap();
-    let denom = ops::add(&sum, &Array::from_f32(eps)).unwrap().sqrt().unwrap();
+    let denom = ops::add(&sum, &Array::from_f32(eps))
+        .unwrap()
+        .sqrt()
+        .unwrap();
     ops::divide(&x, &denom).unwrap()
 }
 

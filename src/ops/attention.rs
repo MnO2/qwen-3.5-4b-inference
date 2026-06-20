@@ -5,7 +5,7 @@
 //! the per-head output gate in `qwen35.cpp::build_layer_attn` (the sigmoid gate is applied by
 //! the caller, after this returns).
 
-use mlx_rs::{ops, Array};
+use mlx_rs::{Array, ops};
 
 /// Scaled-dot-product attention with an explicit causal mask.
 ///
@@ -14,12 +14,7 @@ use mlx_rs::{ops, Array};
 /// - `q_positions`: absolute position of each of the T query rows
 ///
 /// Key j is visible to query i iff `j <= q_positions[i]`. Returns [T, n_head, head_dim] (f32).
-pub fn gqa_attention(
-    q: &Array,
-    k: &Array,
-    v: &Array,
-    q_positions: &[usize],
-) -> Array {
+pub fn gqa_attention(q: &Array, k: &Array, v: &Array, q_positions: &[usize]) -> Array {
     let n_head = q.shape()[1];
     let head_dim = q.shape()[2];
     let t = q.shape()[0];

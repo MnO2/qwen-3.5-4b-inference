@@ -8,7 +8,7 @@
 //!   - `conv_state`: [d_conv-1=3, conv_channels=8192]
 //!   - `ssm_state` : [num_v_heads=32, d_state=128 (Dk), head_v_dim=128 (Dv)]
 
-use mlx_rs::{ops, Array};
+use mlx_rs::{Array, ops};
 
 use crate::model::HyperParams;
 
@@ -47,15 +47,22 @@ pub fn recurrent_core(
         let window = ops::concatenate_axis(&[conv_state.clone(), x_t], 0).unwrap(); // [4, 8192]
         // out[c] = sum_k window[k,c] * kernel[c,k]
         let wt = window.transpose_axes(&[1, 0]).unwrap(); // [8192, 4]
-        let conv_out = ops::sum_axis(&ops::multiply(&wt, conv_kernel).unwrap(), 1, Some(false)).unwrap(); // [8192]
+        let conv_out =
+            ops::sum_axis(&ops::multiply(&wt, conv_kernel).unwrap(), 1, Some(false)).unwrap(); // [8192]
         let conv_silu = super::silu(&conv_out); // [8192]
         // update conv_state := last (d_conv-1) rows of window
         *conv_state = window.index((1.., ..));
 
         // split into q,k,v and reshape to heads
         let q_c = conv_silu.index(0..key_dim).reshape(&[n_k, dk]).unwrap(); // [16,128]
-        let k_c = conv_silu.index(key_dim..key_dim * 2).reshape(&[n_k, dk]).unwrap();
-        let v_c = conv_silu.index(key_dim * 2..key_dim * 2 + value_dim).reshape(&[n_v, dv]).unwrap(); // [32,128]
+        let k_c = conv_silu
+            .index(key_dim..key_dim * 2)
+            .reshape(&[n_k, dk])
+            .unwrap();
+        let v_c = conv_silu
+            .index(key_dim * 2..key_dim * 2 + value_dim)
+            .reshape(&[n_v, dv])
+            .unwrap(); // [32,128]
         // L2-normalize q,k over head_dim
         let q_n = super::l2_norm(&q_c, hp.rms_eps);
         let k_n = super::l2_norm(&k_c, hp.rms_eps);
@@ -65,14 +72,18 @@ pub fn recurrent_core(
 
         // ---- autoregressive gated delta rule (all heads vectorized) ----
         let q_s = ops::multiply(&q_h, &Array::from_f32(inv_sqrt_dk)).unwrap(); // [32,128]
-        let g_t = g_exp_all.index((ti..ti + 1, ..)).reshape(&[n_v, 1, 1]).unwrap(); // [32,1,1]
+        let g_t = g_exp_all
+            .index((ti..ti + 1, ..))
+            .reshape(&[n_v, 1, 1])
+            .unwrap(); // [32,1,1]
         let beta_t = beta.index((ti..ti + 1, ..)).reshape(&[n_v, 1]).unwrap(); // [32,1]
 
         // S = S * exp(g)
         *ssm_state = ops::multiply(&*ssm_state, &g_t).unwrap(); // [32,128,128]
         // kv_mem = sum_i S[h,i,j]*k[h,i]  -> [32,128(Dv)]
         let k_exp = k_h.expand_dims(2).unwrap(); // [32,128,1]
-        let kv_mem = ops::sum_axis(&ops::multiply(&*ssm_state, &k_exp).unwrap(), 1, Some(false)).unwrap(); // [32,128]
+        let kv_mem =
+            ops::sum_axis(&ops::multiply(&*ssm_state, &k_exp).unwrap(), 1, Some(false)).unwrap(); // [32,128]
         // delta = (v - kv_mem) * beta
         let delta = ops::multiply(&ops::subtract(&v_c, &kv_mem).unwrap(), &beta_t).unwrap(); // [32,128]
         // S += k ⊗ delta  (k[h,i]*delta[h,j])
@@ -80,7 +91,8 @@ pub fn recurrent_core(
         *ssm_state = ops::add(&*ssm_state, &outer).unwrap();
         // o = sum_i S[h,i,j]*q[h,i] -> [32,128]
         let q_exp = q_s.expand_dims(2).unwrap(); // [32,128,1]
-        let o = ops::sum_axis(&ops::multiply(&*ssm_state, &q_exp).unwrap(), 1, Some(false)).unwrap(); // [32,128]
+        let o =
+            ops::sum_axis(&ops::multiply(&*ssm_state, &q_exp).unwrap(), 1, Some(false)).unwrap(); // [32,128]
 
         // keep the lazy graph bounded: evaluate carried state + output each step
         ssm_state.eval().unwrap();

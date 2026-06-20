@@ -7,7 +7,7 @@
 use half::f16;
 use mlx_rs::Array;
 
-use crate::gguf::quants::{dequantize_row, GgmlType};
+use crate::gguf::quants::{GgmlType, dequantize_row};
 use crate::gguf::reader::{GgufFile, TensorInfo};
 
 // ---------------------------------------------------------------------------
@@ -122,11 +122,11 @@ pub struct HyperParams {
     pub vocab: usize,        // 248320
     pub eos_token_id: u32,   // 248046
     // DeltaNet / "ssm" params
-    pub d_conv: usize,       // 4
-    pub d_state: usize,      // 128 (head_k_dim = head_v_dim)
-    pub n_group: usize,      // 16 (num_k_heads)
-    pub dt_rank: usize,      // 32 (num_v_heads)
-    pub d_inner: usize,      // 4096 (value_dim = 128*32)
+    pub d_conv: usize,             // 4
+    pub d_state: usize,            // 128 (head_k_dim = head_v_dim)
+    pub n_group: usize,            // 16 (num_k_heads)
+    pub dt_rank: usize,            // 32 (num_v_heads)
+    pub d_inner: usize,            // 4096 (value_dim = 128*32)
     pub full_attn_interval: usize, // 4
 }
 
@@ -288,7 +288,11 @@ impl ModelWeights {
             hp.vocab = emb.ne[1] as usize;
         }
         // eos from metadata if present
-        if let Some(v) = g.meta.get("tokenizer.ggml.eos_token_id").and_then(|v| v.as_u32()) {
+        if let Some(v) = g
+            .meta
+            .get("tokenizer.ggml.eos_token_id")
+            .and_then(|v| v.as_u32())
+        {
             hp.eos_token_id = v;
         }
 

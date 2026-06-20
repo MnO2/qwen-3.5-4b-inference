@@ -6,7 +6,7 @@
 //! which section a pair falls in. NeoX pairs dims `(i, i + n_rot/2)`; dims `[n_rot, head_dim)`
 //! pass through unchanged.
 
-use mlx_rs::{ops, Array};
+use mlx_rs::{Array, ops};
 
 use super::f32 as to_f32;
 

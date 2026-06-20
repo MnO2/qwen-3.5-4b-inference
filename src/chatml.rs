@@ -14,13 +14,13 @@ use crate::tokenizer::Tokenizer;
 
 const MAX_NEW_TOKENS: usize = 2048;
 
-struct Message {
-    role: String,
-    content: String,
+pub struct Message {
+    pub role: String,
+    pub content: String,
 }
 
 /// Render a conversation into a ChatML prompt string, opening the assistant turn.
-fn render(messages: &[Message], thinking: bool) -> String {
+pub fn render(messages: &[Message], thinking: bool) -> String {
     let mut s = String::new();
     for m in messages {
         s.push_str("<|im_start|>");

@@ -12,3 +12,9 @@ memmap2 = "0.9.10"
 # because MLX compiles its Metal kernels from source via `xcrun metal`.
 mlx-rs = "0.25.3"
 mlx-sys = "0.2.0"
+# OpenAI-compatible server (Phase 2)
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tokio-stream = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

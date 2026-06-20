@@ -9,6 +9,7 @@ mod engine;
 mod gguf;
 mod model;
 mod ops;
+mod server;
 mod tokenizer;
 
 use engine::sampler::SamplingParams;
@@ -18,6 +19,8 @@ use model::ModelWeights;
 use tokenizer::Tokenizer;
 
 const DEFAULT_MODEL: &str = "bin/Qwen3.5-4B-IQ4_NL.gguf";
+const DEFAULT_ADDR: &str = "127.0.0.1:8000";
+const DEFAULT_MAX_CTX: usize = 8192;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -27,8 +30,14 @@ fn main() {
     match cmd.as_str() {
         "validate" => cmd_validate(&model_path),
         "chat" => cmd_chat(&model_path),
+        "serve" => {
+            let addr = args.next().unwrap_or_else(|| DEFAULT_ADDR.to_string());
+            cmd_serve(&model_path, &addr);
+        }
         other => {
-            eprintln!("unknown subcommand: {other}\nusage: qwen35 [validate|chat] [model.gguf]");
+            eprintln!(
+                "unknown subcommand: {other}\nusage: qwen35 [validate|chat|serve] [model.gguf] [addr]"
+            );
             std::process::exit(2);
         }
     }
@@ -124,4 +133,9 @@ fn cmd_validate(model_path: &str) {
 fn cmd_chat(model_path: &str) {
     let (engine, tok) = load(model_path);
     chatml::repl(&engine, &tok);
+}
+
+fn cmd_serve(model_path: &str, addr: &str) {
+    let (engine, tok) = load(model_path);
+    server::serve(engine, std::sync::Arc::new(tok), addr, DEFAULT_MAX_CTX);
 }

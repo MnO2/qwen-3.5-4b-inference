@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>How qwen35 works — a Rust + MLX inference engine for Qwen3.5-4B</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --panel:#ffffff; --ink:#161b26; --muted:#5a6473; --faint:#8a93a3;
+    --line:#e4e8ee; --accent:#4f46e5; --delta:#0f9d8f; --attn:#e08a1e; --pink:#d6457a;
+    --code-bg:#141925; --code-ink:#dfe5f2; --radius:14px;
+    --mono:"SFMono-Regular",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+    --sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;font-size:16px}
+  .wrap{max-width:920px;margin:0 auto;padding:0 22px}
+
+  header.hero{padding:64px 0 30px;border-bottom:1px solid var(--line)}
+  .eyebrow{font-family:var(--mono);font-size:12.5px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--accent);font-weight:600;margin:0 0 14px}
+  h1{font-size:clamp(30px,5vw,46px);line-height:1.08;margin:0 0 16px;letter-spacing:-.02em;font-weight:780}
+  h1 .grad{background:linear-gradient(95deg,var(--accent),var(--delta));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lede{font-size:19px;color:var(--muted);max-width:60ch;margin:0}
+  .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+  .pill{font-family:var(--mono);font-size:12.5px;border:1px solid var(--line);background:var(--panel);
+    padding:6px 11px;border-radius:999px;color:var(--muted)}
+  .pill b{color:var(--ink);font-weight:600}
+
+  main{padding:8px 0 80px}
+  section{padding:46px 0;border-bottom:1px solid var(--line)}
+  section:last-child{border-bottom:0}
+  h2{font-size:26px;letter-spacing:-.01em;margin:0 0 6px;font-weight:720}
+  h2 .num{font-family:var(--mono);font-size:14px;color:var(--accent);margin-right:12px;font-weight:600}
+  .sub{color:var(--muted);margin:0 0 26px;max-width:64ch}
+  h3{font-size:17px;margin:30px 0 10px;font-weight:680}
+  p{margin:0 0 14px;color:#2c3340}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{font-family:var(--mono);font-size:.88em;background:#eef0f4;padding:1.5px 6px;border-radius:6px;color:#39405a}
+  strong{font-weight:650}
+  .muted{color:var(--muted)}
+
+  figure{margin:26px 0 6px}
+  .board{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:22px;overflow-x:auto;box-shadow:0 1px 2px rgba(20,25,40,.04)}
+  figcaption{font-size:13.5px;color:var(--faint);margin-top:11px;text-align:center;font-family:var(--mono)}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+
+  /* svg text helpers via classes */
+  .t{font-family:var(--sans);fill:var(--ink)}
+  .tm{font-family:var(--mono)}
+  .lbl{font-family:var(--sans);font-size:13px;font-weight:600;fill:var(--ink)}
+  .dim{font-family:var(--mono);font-size:11px;fill:var(--faint)}
+  .cap{font-family:var(--sans);font-size:12px;fill:var(--muted)}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:680px){.grid2{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+  .card h4{margin:0 0 6px;font-size:15px}
+  .card.delta{border-top:3px solid var(--delta)}
+  .card.attn{border-top:3px solid var(--attn)}
+
+  .eq{font-family:var(--mono);font-size:13.5px;background:var(--code-bg);color:var(--code-ink);
+    border-radius:var(--radius);padding:18px 20px;line-height:1.85;overflow-x:auto;margin:14px 0}
+  .eq .c{color:#7f8aa3}
+  .eq .k{color:#7fd1c0}
+  .eq .v{color:#e3b341}
+
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.5px}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+  th{font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+  td.mono,th.mono{font-family:var(--mono);font-size:13px}
+  .ok{color:var(--delta);font-weight:600}
+  .no{color:var(--pink);font-weight:600}
+
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin:14px 0 0;font-size:13px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:7px}
+  .sw{width:13px;height:13px;border-radius:3px;display:inline-block}
+
+  footer{padding:30px 0 60px;color:var(--faint);font-size:13.5px}
+  footer code{background:#eef0f4}
+</style>
+</head>
+<body>
+
+<header class="hero"><div class="wrap">
+  <p class="eyebrow">Inference engine · explained</p>
+  <h1>How <span class="grad">qwen35</span> runs a hybrid<br>language model on your Mac</h1>
+  <p class="lede">A from-scratch Rust&nbsp;+&nbsp;MLX engine for <b>Qwen3.5-4B</b>. It reads the GGUF
+  directly, reproduces the math of a <b>Gated-DeltaNet + attention</b> hybrid, and decodes
+  token-for-token identically to llama.cpp — small enough to read end to end.</p>
+  <div class="pills">
+    <span class="pill"><b>32</b> layers</span>
+    <span class="pill"><b>24</b> DeltaNet · <b>8</b> attention</span>
+    <span class="pill">hidden <b>2560</b></span>
+    <span class="pill">vocab <b>248k</b></span>
+    <span class="pill">Apple Silicon · <b>Metal</b></span>
+    <span class="pill">greedy = <b>llama.cpp</b></span>
+  </div>
+</div></header>
+
+<main class="wrap">
+
+<!-- ============================ 1. PIPELINE ============================ -->
+<section id="pipeline">
+  <h2><span class="num">01</span>The big picture</h2>
+  <p class="sub">Text goes in, one token comes out, and the loop repeats. The engine is a pure
+  executor: token ids in, logits out. Everything about words — tokenizing, chat formatting,
+  stop conditions — lives in a thin "text tier" around it.</p>
+
+  <figure><div class="board">
+  <svg viewBox="0 0 880 250" role="img" aria-label="Inference pipeline">
+    <defs>
+      <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+        <path d="M0 0 L9 4.5 L0 9 z" fill="#9aa3b2"/>
+      </marker>
+      <marker id="arA" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+        <path d="M0 0 L9 4.5 L0 9 z" fill="#4f46e5"/>
+      </marker>
+    </defs>
+    <!-- row of boxes -->
+    <!-- helper coords: y=70 boxes h=56 -->
+    <g>
+      <rect x="14"  y="70" width="118" height="56" rx="10" fill="#eef0fb" stroke="#cdd2f4"/>
+      <text class="lbl" x="73" y="94" text-anchor="middle">Prompt text</text>
+      <text class="dim" x="73" y="112" text-anchor="middle">“Once upon…”</text>
+
+      <rect x="170" y="70" width="128" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+      <text class="lbl" x="234" y="92" text-anchor="middle">BPE tokenizer</text>
+      <text class="dim" x="234" y="110" text-anchor="middle">+ ChatML render</text>
+
+      <rect x="336" y="70" width="120" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+      <text class="lbl" x="396" y="94" text-anchor="middle">token ids</text>
+      <text class="dim" x="396" y="112" text-anchor="middle">[5,&nbsp;303,&nbsp;…]</text>
+
+      <rect x="494" y="58" width="150" height="80" rx="12" fill="#eef0fb" stroke="#a9b1ee" stroke-width="1.5"/>
+      <text class="lbl" x="569" y="84" text-anchor="middle" fill="#3b34c4">Engine</text>
+      <text class="dim" x="569" y="103" text-anchor="middle" fill="#5a61c9">prefill · decode</text>
+      <text class="dim" x="569" y="119" text-anchor="middle" fill="#5a61c9">32 layers → logits</text>
+
+      <rect x="682" y="70" width="120" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+      <text class="lbl" x="742" y="92" text-anchor="middle">Sampler</text>
+      <text class="dim" x="742" y="110" text-anchor="middle">argmax / top-p</text>
+    </g>
+    <!-- arrows -->
+    <line x1="132" y1="98" x2="166" y2="98" stroke="#9aa3b2" marker-end="url(#ar)"/>
+    <line x1="298" y1="98" x2="332" y2="98" stroke="#9aa3b2" marker-end="url(#ar)"/>
+    <line x1="456" y1="98" x2="490" y2="98" stroke="#9aa3b2" marker-end="url(#ar)"/>
+    <line x1="644" y1="98" x2="678" y2="98" stroke="#9aa3b2" marker-end="url(#ar)"/>
+    <!-- logits label -->
+    <text class="dim" x="663" y="90" text-anchor="middle">logits</text>
+    <!-- feedback loop: sampler -> engine -->
+    <path d="M742 126 L742 200 L569 200 L569 140" fill="none" stroke="#4f46e5" stroke-width="1.6"
+          stroke-dasharray="5 4" marker-end="url(#arA)"/>
+    <text class="cap" x="655" y="220" text-anchor="middle" fill="#4f46e5">append the new token, decode the next one (autoregressive loop)</text>
+    <text class="cap" x="73" y="40" text-anchor="middle">TEXT TIER</text>
+    <text class="cap" x="569" y="40" text-anchor="middle" fill="#3b34c4">ENGINE TIER</text>
+  </svg>
+  </div><figcaption>tokenizer.rs · chatml.rs → engine/mod.rs → engine/sampler.rs</figcaption></figure>
+
+  <p><strong>Prefill vs decode.</strong> The first call feeds the whole prompt at once (prefill)
+  and produces the first token's logits. After that each step feeds just the single new token
+  (decode) and reuses the state built so far. Both go through the exact same code path.</p>
+</section>
+
+<!-- ============================ 2. THE HYBRID ============================ -->
+<section id="hybrid">
+  <h2><span class="num">02</span>The twist: it isn't a plain transformer</h2>
+  <p class="sub">Qwen3.5-4B is a <b>hybrid</b> stack. Of its 32 layers, three out of every four are
+  linear-attention <b>Gated-DeltaNet</b> blocks that carry a recurrent state instead of a KV cache;
+  every fourth layer is a classic <b>GQA attention</b> block. Both feed a SwiGLU MLP.</p>
+
+  <figure><div class="board">
+  <svg viewBox="0 0 880 150" role="img" aria-label="Layer pattern across 32 layers">
+    <!-- 32 cells -->
+    <g font-family="ui-monospace,Menlo,Consolas,monospace">
+      <!-- generated row -->
+      <!-- we lay 32 cells, width 24, gap 2, start x=20 -->
+      <!-- attention layers: index 3,7,11,15,19,23,27,31 -->
+      <!-- row label -->
+      <text class="cap" x="20" y="36">layer 0</text>
+      <text class="cap" x="860" y="36" text-anchor="end">layer 31</text>
+      <!-- cells -->
+      <g id="cells"></g>
+    </g>
+  </svg>
+  </div><figcaption id="patcap">every 4th layer (3, 7, 11, …, 31) is full attention — the other 24 are DeltaNet</figcaption></figure>
+
+  <div class="legend" style="justify-content:center">
+    <span><i class="sw" style="background:#0f9d8f"></i> DeltaNet · linear attention, recurrent state</span>
+    <span><i class="sw" style="background:#e08a1e"></i> Full attention · GQA + MRoPE + KV cache</span>
+  </div>
+
+  <div class="grid2" style="margin-top:24px">
+    <div class="card delta">
+      <h4>DeltaNet layer · ×24</h4>
+      <p class="muted" style="margin:0">Carries a <code>128×128</code> matrix state per head, updated
+      by the <em>delta rule</em>, with a causal short-conv in front. <b>No KV cache</b> — memory is
+      constant in sequence length.</p>
+    </div>
+    <div class="card attn">
+      <h4>Full attention layer · ×8</h4>
+      <p class="muted" style="margin:0">Standard scaled-dot-product attention with grouped-query
+      heads, Q/K RMSNorm, rotary position (MRoPE), and a per-head sigmoid output gate. Keeps a
+      growing <b>KV cache</b>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ 3. RESIDUAL BLOCK ============================ -->
+<section id="block">
+  <h2><span class="num">03</span>What every layer does</h2>
+  <p class="sub">Both layer types share the same skeleton: a normalized "mixer" with a residual
+  skip, then a normalized SwiGLU feed-forward with another skip. Only the <em>mixer</em> in the
+  middle differs.</p>
+
+  <figure><div class="board">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Residual block dataflow">
+    <defs>
+      <marker id="ar2" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+        <path d="M0 0 L9 4.5 L0 9 z" fill="#9aa3b2"/>
+      </marker>
+    </defs>
+    <!-- residual stream baseline y=120 -->
+    <line x1="30" y1="120" x2="730" y2="120" stroke="#c8ced9" stroke-width="2"/>
+    <text class="dim" x="30" y="110">x (residual stream, 2560)</text>
+
+    <!-- mixer block -->
+    <rect x="150" y="150" width="150" height="58" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="225" y="174" text-anchor="middle">RMSNorm</text>
+    <text class="dim" x="225" y="192" text-anchor="middle">attn_norm</text>
+
+    <rect x="320" y="150" width="170" height="58" rx="10" fill="#f1faf8" stroke="#9fd9d0"/>
+    <text class="lbl" x="405" y="174" text-anchor="middle" fill="#0c7d72">DeltaNet  /  Attention</text>
+    <text class="dim" x="405" y="192" text-anchor="middle">the mixer</text>
+
+    <!-- add node 1 -->
+    <circle cx="540" cy="120" r="14" fill="#fff" stroke="#9aa3b2"/>
+    <text class="tm" x="540" y="125" text-anchor="middle" font-size="15">+</text>
+
+    <!-- ffn block -->
+    <rect x="150" y="34" width="150" height="52" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="225" y="56" text-anchor="middle">RMSNorm</text>
+    <text class="dim" x="225" y="74" text-anchor="middle">post_attn_norm</text>
+
+    <rect x="320" y="34" width="170" height="52" rx="10" fill="#eef0fb" stroke="#cdd2f4"/>
+    <text class="lbl" x="405" y="56" text-anchor="middle" fill="#3b34c4">SwiGLU FFN</text>
+    <text class="dim" x="405" y="74" text-anchor="middle">down(silu(gate)·up)</text>
+
+    <!-- add node 2 -->
+    <circle cx="620" cy="120" r="14" fill="#fff" stroke="#9aa3b2"/>
+    <text class="tm" x="620" y="125" text-anchor="middle" font-size="15">+</text>
+
+    <!-- paths mixer -->
+    <line x1="225" y1="120" x2="225" y2="148" stroke="#9aa3b2" marker-end="url(#ar2)"/>
+    <line x1="300" y1="179" x2="318" y2="179" stroke="#9aa3b2" marker-end="url(#ar2)"/>
+    <path d="M490 179 L540 179 L540 136" fill="none" stroke="#9aa3b2" marker-end="url(#ar2)"/>
+    <!-- paths ffn -->
+    <line x1="225" y1="120" x2="225" y2="88" stroke="#9aa3b2" marker-end="url(#ar2)"/>
+    <line x1="300" y1="60" x2="318" y2="60" stroke="#9aa3b2" marker-end="url(#ar2)"/>
+    <path d="M490 60 L620 60 L620 104" fill="none" stroke="#9aa3b2" marker-end="url(#ar2)"/>
+
+    <text class="cap" x="700" y="116" text-anchor="middle">out →</text>
+  </svg>
+  </div><figcaption>x = x + mixer(norm(x)) ; x = x + ffn(norm(x))</figcaption></figure>
+  <p class="muted">The activations flow in <b>float32</b> for numerical safety; the big weight
+  matrices are stored quantized and the matmuls accumulate in higher precision. At the very end a
+  final RMSNorm and the <em>tied</em> embedding matrix project the last hidden state to
+  <code>248320</code> logits.</p>
+</section>
+
+<!-- ============================ 4. DELTANET ============================ -->
+<section id="deltanet">
+  <h2><span class="num">04</span>Inside a DeltaNet layer</h2>
+  <p class="sub">This is the unusual part. Instead of attending over a cache of past keys/values,
+  each head keeps a small <b>matrix state</b> <code>S</code> of shape <code>128×128</code> and
+  updates it one token at a time with the <em>delta rule</em> — write the new association, gently
+  forget the old.</p>
+
+  <figure><div class="board">
+  <svg viewBox="0 0 880 250" role="img" aria-label="DeltaNet layer dataflow">
+    <defs>
+      <marker id="ar3" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+        <path d="M0 0 L9 4.5 L0 9 z" fill="#9aa3b2"/>
+      </marker>
+    </defs>
+    <rect x="14"  y="92" width="104" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="66" y="116" text-anchor="middle">QKV proj</text>
+    <text class="dim" x="66" y="134" text-anchor="middle">→ 8192</text>
+
+    <rect x="150" y="92" width="120" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="210" y="112" text-anchor="middle">conv1d k=4</text>
+    <text class="dim" x="210" y="130" text-anchor="middle">causal · SiLU</text>
+
+    <rect x="302" y="92" width="120" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="362" y="112" text-anchor="middle">split Q K V</text>
+    <text class="dim" x="362" y="130" text-anchor="middle">L2-norm Q,K</text>
+
+    <rect x="454" y="66" width="190" height="108" rx="12" fill="#f1faf8" stroke="#5cc0b4" stroke-width="1.5"/>
+    <text class="lbl" x="549" y="90" text-anchor="middle" fill="#0c7d72">delta rule</text>
+    <text class="dim" x="549" y="110" text-anchor="middle">state S [128×128] / head</text>
+    <rect x="500" y="120" width="98" height="40" rx="8" fill="#fff" stroke="#9fd9d0"/>
+    <text class="tm" x="549" y="139" text-anchor="middle" font-size="12" fill="#0c7d72">Sₜ = f(Sₜ₋₁)</text>
+    <text class="dim" x="549" y="153" text-anchor="middle">carried across tokens</text>
+
+    <rect x="676" y="92" width="118" height="56" rx="10" fill="#eef0fb" stroke="#cdd2f4"/>
+    <text class="lbl" x="735" y="112" text-anchor="middle" fill="#3b34c4">gated norm</text>
+    <text class="dim" x="735" y="130" text-anchor="middle">· out proj</text>
+
+    <line x1="118" y1="120" x2="146" y2="120" stroke="#9aa3b2" marker-end="url(#ar3)"/>
+    <line x1="270" y1="120" x2="298" y2="120" stroke="#9aa3b2" marker-end="url(#ar3)"/>
+    <line x1="422" y1="120" x2="450" y2="120" stroke="#9aa3b2" marker-end="url(#ar3)"/>
+    <line x1="644" y1="120" x2="672" y2="120" stroke="#9aa3b2" marker-end="url(#ar3)"/>
+    <!-- recurrence self-loop -->
+    <path d="M520 174 L520 210 L578 210 L578 174" fill="none" stroke="#0f9d8f" stroke-width="1.5"
+          stroke-dasharray="4 3" marker-end="url(#ar3)"/>
+    <text class="cap" x="549" y="232" text-anchor="middle" fill="#0c7d72">state persists token→token</text>
+  </svg>
+  </div><figcaption>ops/delta.rs — ported 1:1 from llama.cpp delta-net-base.cpp</figcaption></figure>
+
+  <h3>The recurrence, per head, per token</h3>
+  <div class="eq">
+<span class="c"># q,k,v: [128]   g: decay (scalar)   β: write gate   S: [128×128] state</span>
+S <span class="k">=</span> S · exp(g)              <span class="c"># 1 · forget: decay the whole state</span>
+kv <span class="k">=</span> Sᵀ k                    <span class="c"># 2 · read what S already associates with k</span>
+δ  <span class="k">=</span> (v − kv) · β            <span class="c"># 3 · prediction error, scaled by the write gate</span>
+S  <span class="k">=</span> S + k ⊗ δ              <span class="c"># 4 · write the correction (outer product)</span>
+out <span class="k">=</span> Sᵀ q                   <span class="c"># 5 · read the answer for this token's query</span>
+  </div>
+  <p>That's the entire mechanism. Because step 4 only <em>adds</em> a correction in the direction the
+  state got wrong, the model never has to store the full history — the <code>128×128</code> matrix
+  <em>is</em> the memory. For <b>prefill</b> the engine simply runs these five lines once per prompt
+  token; for <b>decode</b> it runs them once for the single new token. Same code, mathematically
+  exact either way.</p>
+</section>
+
+<!-- ============================ 5. ATTENTION ============================ -->
+<section id="attention">
+  <h2><span class="num">05</span>Inside a full-attention layer</h2>
+  <p class="sub">Every fourth layer is ordinary attention — but with a few Qwen-specific touches:
+  a fused query+gate projection, per-head Q/K normalization, multimodal rotary position, grouped
+  query heads, and a sigmoid gate on the output.</p>
+
+  <figure><div class="board">
+  <svg viewBox="0 0 880 210" role="img" aria-label="Full attention dataflow">
+    <defs>
+      <marker id="ar4" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+        <path d="M0 0 L9 4.5 L0 9 z" fill="#9aa3b2"/>
+      </marker>
+    </defs>
+    <rect x="14"  y="80" width="116" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="72" y="100" text-anchor="middle">Q+gate · K · V</text>
+    <text class="dim" x="72" y="118" text-anchor="middle">16 / 4 / 4 heads</text>
+
+    <rect x="160" y="80" width="120" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="220" y="100" text-anchor="middle">Q/K RMSNorm</text>
+    <text class="dim" x="220" y="118" text-anchor="middle">per head · 256</text>
+
+    <rect x="310" y="80" width="110" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="365" y="100" text-anchor="middle">MRoPE</text>
+    <text class="dim" x="365" y="118" text-anchor="middle">rotate 64 dims</text>
+
+    <rect x="450" y="66" width="150" height="84" rx="12" fill="#fdf4e7" stroke="#e6b167" stroke-width="1.5"/>
+    <text class="lbl" x="525" y="92" text-anchor="middle" fill="#b6760f">GQA attention</text>
+    <text class="dim" x="525" y="111" text-anchor="middle">16 q ← 4 kv heads</text>
+    <text class="dim" x="525" y="127" text-anchor="middle">causal · KV cache</text>
+
+    <rect x="632" y="80" width="104" height="56" rx="10" fill="#fff" stroke="#e4e8ee"/>
+    <text class="lbl" x="684" y="100" text-anchor="middle">× σ(gate)</text>
+    <text class="dim" x="684" y="118" text-anchor="middle">per head</text>
+
+    <rect x="762" y="80" width="104" height="56" rx="10" fill="#eef0fb" stroke="#cdd2f4"/>
+    <text class="lbl" x="814" y="104" text-anchor="middle" fill="#3b34c4">out proj</text>
+
+    <line x1="130" y1="108" x2="156" y2="108" stroke="#9aa3b2" marker-end="url(#ar4)"/>
+    <line x1="280" y1="108" x2="306" y2="108" stroke="#9aa3b2" marker-end="url(#ar4)"/>
+    <line x1="420" y1="108" x2="446" y2="108" stroke="#9aa3b2" marker-end="url(#ar4)"/>
+    <line x1="600" y1="108" x2="628" y2="108" stroke="#9aa3b2" marker-end="url(#ar4)"/>
+    <line x1="736" y1="108" x2="758" y2="108" stroke="#9aa3b2" marker-end="url(#ar4)"/>
+  </svg>
+  </div><figcaption>ops/rope.rs · ops/attention.rs · engine/mod.rs::full_attn_layer</figcaption></figure>
+
+  <p><strong>Grouped-query attention (GQA)</strong> keeps only 4 key/value heads but 16 query heads —
+  each KV head is shared by 4 queries, cutting the KV cache 4×. <strong>MRoPE</strong> is the
+  multimodal rotary encoding; for text-only inference it reduces to ordinary NeoX RoPE over the
+  first 64 of 256 head dims. The <strong>sigmoid gate</strong> lets each head scale its own output
+  before the projection.</p>
+</section>
+
+<!-- ============================ 6. WEIGHTS / QUANT ============================ -->
+<section id="weights">
+  <h2><span class="num">06</span>From 4-bit on disk to fast matmuls</h2>
+  <p class="sub">The GGUF file stores weights in ggml's non-linear k-quant formats. The loader
+  reproduces those block layouts byte-for-byte, dequantizes to f16, then re-packs the matmul
+  weights into MLX group-quant so the GPU reads fewer bytes per token.</p>
+
+  <div class="eq">
+<span class="c"># load path, per tensor</span>
+GGUF block <span class="v">(IQ4_NL / Q5_K / Q6_K / Q8_0 / F32)</span>
+   <span class="k">→</span> dequantize byte-exact   <span class="c"># gguf/quants.rs, matches ggml</span>
+   <span class="k">→</span> f16 array
+   <span class="k">→</span> MLX group-quant <span class="v">(8-bit, group 64)</span>   <span class="c"># model.rs :: Weight</span>
+  </div>
+
+  <p>Decode is <b>memory-bandwidth-bound</b> — most of the time per token is spent streaming weights
+  from memory. Fewer bits per weight ⇒ proportionally faster decode. The catch: re-quantizing too
+  aggressively shifts the logits enough to change which token is "the greedy pick", so the default
+  is the most faithful setting that still saves bandwidth.</p>
+
+  <table>
+    <thead><tr><th>weights</th><th>decode speed</th><th>matches llama.cpp greedy?</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">f16 (dense)</td><td>baseline</td><td class="ok">yes — bit-exact</td></tr>
+      <tr><td class="mono">8-bit · <b>default</b></td><td>+33%</td><td class="ok">yes — bit-exact</td></tr>
+      <tr><td class="mono">4-bit</td><td>+86%</td><td class="no">no — argmax drifts</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Set with <code>QWEN_QUANT_BITS=0|4|8</code>. 8-bit is chosen as the default because
+  it is the fastest option that still reproduces llama.cpp's greedy stream exactly.</p>
+</section>
+
+<!-- ============================ 7. CORRECTNESS ============================ -->
+<section id="correctness">
+  <h2><span class="num">07</span>How we know it's right</h2>
+  <p class="sub">A hybrid model is easy to get subtly wrong. The oracle is llama.cpp: fixed prompts
+  decoded greedily (temperature 0) produce a fixed token stream, captured once and checked forever.</p>
+
+  <div class="eq">
+$ qwen35 validate
+<span class="c">=== prompt: "The capital of France is" ===</span>
+  expected: <span class="v">[11751, 13, 198, 32, 13, 2912, 198, 33, 13, 3439, 198, 15666]</span>
+  got:      <span class="v">[11751, 13, 198, 32, 13, 2912, 198, 33, 13, 3439, 198, 15666]</span>
+  <span class="k">MATCH ✅</span>
+<span class="c">=== golden validation: PASS ✅ ===</span>
+  </div>
+  <p>Every change to the forward pass, dequant, tokenizer, or weight handling must keep this at
+  <span class="ok">PASS</span>. Matching the token ids — not just "looks reasonable" — is what proves
+  the recurrence, the rotary math, the GQA broadcast, and the quant block layouts are all correct.</p>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p><b>qwen35</b> — a single Rust binary: <code>validate</code> · <code>chat</code> ·
+  <code>serve</code> (OpenAI-compatible) · <code>bench</code>. Built on Apple
+  <a href="https://github.com/ml-explore/mlx">MLX</a>; reference math from
+  <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a>
+  (<code>qwen35.cpp</code>, <code>delta-net-base.cpp</code>). Educational page — not affiliated with
+  Alibaba/Qwen or Apple.</p>
+</footer>
+
+<script>
+  // Render the 32-layer pattern (every 4th layer is full attention).
+  (function(){
+    const g = document.getElementById('cells');
+    if(!g) return;
+    const NS='http://www.w3.org/2000/svg';
+    const n=32, x0=20, w=24, gap=(840-32*24)/31, y=52, h=46;
+    for(let i=0;i<n;i++){
+      const full=((i+1)%4===0);
+      const x=x0+i*(w+gap);
+      const r=document.createElementNS(NS,'rect');
+      r.setAttribute('x',x); r.setAttribute('y',y);
+      r.setAttribute('width',w); r.setAttribute('height',h); r.setAttribute('rx',5);
+      r.setAttribute('fill', full?'#fbe9cf':'#d7f1ec');
+      r.setAttribute('stroke', full?'#e08a1e':'#0f9d8f');
+      g.appendChild(r);
+      const t=document.createElementNS(NS,'text');
+      t.setAttribute('x',x+w/2); t.setAttribute('y',y+h/2+4);
+      t.setAttribute('text-anchor','middle'); t.setAttribute('font-size','10');
+      t.setAttribute('font-family','ui-monospace,Menlo,Consolas,monospace');
+      t.setAttribute('fill', full?'#b6760f':'#0c7d72');
+      t.textContent=i;
+      g.appendChild(t);
+    }
+  })();
+</script>
+</body>
+</html>

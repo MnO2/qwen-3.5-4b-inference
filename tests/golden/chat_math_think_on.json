@@ -1,0 +1,26 @@
+{
+  "name": "chat_math_think_on",
+  "kind": "chat",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What is 2+2? Answer in one word."
+    }
+  ],
+  "reasoning_content": "Thinking Process:\n\n1.  **Analyze the Request:** The user is asking \"What is 2+2?\" and explicitly requests the answer in \"one word\".\n\n2.  **Determine the Answer:** The mathematical sum of 2 and 2 is 4.\n\n3.  **Format the Output:** The constraint is \"one word\". The word representing the number 4 is \"four\" or \"4\". Usually, when asked for a word, spelling it out is safer, but \"4\" is also a single character/word representation. However, \"four\" is the standard English word for the number. Let's check common interpretations. If someone asks \"What is 2+2?\" and says \"Answer in one word\", \"4\" is technically one character, but \"four\" is the word. I will provide \"4\" or \"four\". \"4\" is often accepted as a word in this context, but \"four\" is more strictly a word. Let's go with \"4\" as it's the most direct representation, or \"four\". Actually, \"4\" is a digit, \"four\" is a word. The prompt says \"one word\". So \"four\" is the most accurate linguistic response",
+  "content": "",
+  "finish_reason": "length",
+  "usage": {
+    "completion_tokens": 256,
+    "prompt_tokens": 22,
+    "total_tokens": 278,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "settings": {
+    "temperature": 0.0,
+    "seed": 0,
+    "max_tokens": 256
+  }
+}

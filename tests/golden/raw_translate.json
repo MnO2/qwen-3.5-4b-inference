@@ -1,0 +1,39 @@
+{
+  "name": "raw_translate",
+  "kind": "raw_lm",
+  "prompt": "Translate to French: 'hello' -> ",
+  "prompt_tokens": 9,
+  "n_predict": 12,
+  "generated_text": "\u4f60\u597d\n\n<think>\nThinking Process:\n\n1.  **",
+  "generated_token_ids": [
+    109266,
+    271,
+    248068,
+    198,
+    90700,
+    8340,
+    25,
+    271,
+    16,
+    13,
+    220,
+    2972
+  ],
+  "settings": {
+    "temperature": 0.0,
+    "seed": 0,
+    "top_p": 0.949999988079071,
+    "min_p": 0.05000000074505806
+  },
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 9,
+    "prompt_ms": 103.18,
+    "prompt_per_token_ms": 11.464444444444446,
+    "prompt_per_second": 87.2262066291917,
+    "predicted_n": 12,
+    "predicted_ms": 352.359,
+    "predicted_per_token_ms": 29.363249999999997,
+    "predicted_per_second": 34.05617566175407
+  }
+}

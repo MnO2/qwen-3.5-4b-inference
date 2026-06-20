@@ -1,0 +1,39 @@
+{
+  "name": "raw_counting",
+  "kind": "raw_lm",
+  "prompt": "1, 2, 3, 4, 5, 6,",
+  "prompt_tokens": 17,
+  "n_predict": 12,
+  "generated_text": " 7, 8, 9, 10",
+  "generated_token_ids": [
+    220,
+    22,
+    11,
+    220,
+    23,
+    11,
+    220,
+    24,
+    11,
+    220,
+    16,
+    15
+  ],
+  "settings": {
+    "temperature": 0.0,
+    "seed": 0,
+    "top_p": 0.949999988079071,
+    "min_p": 0.05000000074505806
+  },
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 17,
+    "prompt_ms": 116.27,
+    "prompt_per_token_ms": 6.839411764705882,
+    "prompt_per_second": 146.2114044895502,
+    "predicted_n": 12,
+    "predicted_ms": 356.018,
+    "predicted_per_token_ms": 29.668166666666664,
+    "predicted_per_second": 33.706160924447644
+  }
+}

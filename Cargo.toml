@@ -1,0 +1,12 @@
+[package]
+name = "qwen35"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = "1.25.0"
+half = "2.7.1"
+memmap2 = "0.9.10"
+# MLX on Apple Silicon: `metal` + `accelerate`. Requires full Xcode (not just CLT)
+# because MLX compiles its Metal kernels from source via `xcrun metal`.
+mlx-rs = "0.25.3"

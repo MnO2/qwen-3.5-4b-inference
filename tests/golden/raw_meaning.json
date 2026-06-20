@@ -1,0 +1,43 @@
+{
+  "name": "raw_meaning",
+  "kind": "raw_lm",
+  "prompt": "The meaning of life is",
+  "prompt_tokens": 5,
+  "n_predict": 16,
+  "generated_text": " a question that has been asked by many people throughout history. Some believe that the",
+  "generated_token_ids": [
+    264,
+    3296,
+    421,
+    682,
+    978,
+    4439,
+    539,
+    1599,
+    1208,
+    6600,
+    3712,
+    13,
+    4188,
+    4267,
+    421,
+    279
+  ],
+  "settings": {
+    "temperature": 0.0,
+    "seed": 0,
+    "top_p": 0.949999988079071,
+    "min_p": 0.05000000074505806
+  },
+  "timings": {
+    "cache_n": 1,
+    "prompt_n": 4,
+    "prompt_ms": 48.02,
+    "prompt_per_token_ms": 12.005,
+    "prompt_per_second": 83.29862557267805,
+    "predicted_n": 16,
+    "predicted_ms": 492.713,
+    "predicted_per_token_ms": 30.7945625,
+    "predicted_per_second": 32.47326536949502
+  }
+}

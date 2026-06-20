@@ -1,0 +1,43 @@
+{
+  "name": "raw_once",
+  "kind": "raw_lm",
+  "prompt": "Once upon a time",
+  "prompt_tokens": 4,
+  "n_predict": 16,
+  "generated_text": ", in a magical land of numbers, there lived a group of little number friends",
+  "generated_token_ids": [
+    11,
+    303,
+    264,
+    22960,
+    4128,
+    314,
+    4947,
+    11,
+    1017,
+    11815,
+    264,
+    1809,
+    314,
+    2545,
+    1324,
+    4627
+  ],
+  "settings": {
+    "temperature": 0.0,
+    "seed": 0,
+    "top_p": 0.949999988079071,
+    "min_p": 0.05000000074505806
+  },
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 4,
+    "prompt_ms": 48.918,
+    "prompt_per_token_ms": 12.2295,
+    "prompt_per_second": 81.76949180260844,
+    "predicted_n": 16,
+    "predicted_ms": 495.783,
+    "predicted_per_token_ms": 30.9864375,
+    "predicted_per_second": 32.27218359645248
+  }
+}

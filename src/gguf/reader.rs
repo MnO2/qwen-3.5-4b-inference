@@ -396,7 +396,10 @@ mod tests {
             g.tensors.len()
         );
         // token_embd.weight must be Q6_K (tied lm_head; 6.5625 bpw)
-        let emb = g.tensors.get("token_embd.weight").expect("token_embd.weight");
+        let emb = g
+            .tensors
+            .get("token_embd.weight")
+            .expect("token_embd.weight");
         assert_eq!(emb.ggml_type, GgmlType::Q6K);
         assert_eq!(emb.raw_type, 14);
         // [n_embd=2560, vocab=248320] in ne order [2560, 248320]
@@ -414,25 +417,45 @@ mod tests {
         }
         let g = GgufFile::open(&p).expect("open gguf");
         let m = &g.meta;
-        assert_eq!(m.get("qwen35.block_count").and_then(|v| v.as_u32()), Some(32));
-        assert_eq!(m.get("qwen35.embedding_length").and_then(|v| v.as_u32()), Some(2560));
-        assert_eq!(m.get("qwen35.feed_forward_length").and_then(|v| v.as_u32()), Some(9216));
-        assert_eq!(m.get("qwen35.attention.head_count").and_then(|v| v.as_u32()), Some(16));
         assert_eq!(
-            m.get("qwen35.attention.head_count_kv").and_then(|v| v.as_u32()),
+            m.get("qwen35.block_count").and_then(|v| v.as_u32()),
+            Some(32)
+        );
+        assert_eq!(
+            m.get("qwen35.embedding_length").and_then(|v| v.as_u32()),
+            Some(2560)
+        );
+        assert_eq!(
+            m.get("qwen35.feed_forward_length").and_then(|v| v.as_u32()),
+            Some(9216)
+        );
+        assert_eq!(
+            m.get("qwen35.attention.head_count")
+                .and_then(|v| v.as_u32()),
+            Some(16)
+        );
+        assert_eq!(
+            m.get("qwen35.attention.head_count_kv")
+                .and_then(|v| v.as_u32()),
             Some(4)
         );
         assert_eq!(
-            m.get("qwen35.attention.key_length").and_then(|v| v.as_u32()),
+            m.get("qwen35.attention.key_length")
+                .and_then(|v| v.as_u32()),
             Some(256)
         );
-        assert_eq!(m.get("qwen35.rope.dimension_count").and_then(|v| v.as_u32()), Some(64));
+        assert_eq!(
+            m.get("qwen35.rope.dimension_count")
+                .and_then(|v| v.as_u32()),
+            Some(64)
+        );
         assert_eq!(
             m.get("qwen35.rope.freq_base").and_then(|v| v.as_f32()),
             Some(10_000_000.0)
         );
         assert_eq!(
-            m.get("qwen35.full_attention_interval").and_then(|v| v.as_u32()),
+            m.get("qwen35.full_attention_interval")
+                .and_then(|v| v.as_u32()),
             Some(4)
         );
         let sections = m
@@ -441,11 +464,26 @@ mod tests {
             .expect("rope.dimension_sections");
         assert_eq!(sections, vec![11, 11, 10, 0]);
         // ssm params
-        assert_eq!(m.get("qwen35.ssm.conv_kernel").and_then(|v| v.as_u32()), Some(4));
-        assert_eq!(m.get("qwen35.ssm.state_size").and_then(|v| v.as_u32()), Some(128));
-        assert_eq!(m.get("qwen35.ssm.group_count").and_then(|v| v.as_u32()), Some(16));
-        assert_eq!(m.get("qwen35.ssm.time_step_rank").and_then(|v| v.as_u32()), Some(32));
-        assert_eq!(m.get("qwen35.ssm.inner_size").and_then(|v| v.as_u32()), Some(4096));
+        assert_eq!(
+            m.get("qwen35.ssm.conv_kernel").and_then(|v| v.as_u32()),
+            Some(4)
+        );
+        assert_eq!(
+            m.get("qwen35.ssm.state_size").and_then(|v| v.as_u32()),
+            Some(128)
+        );
+        assert_eq!(
+            m.get("qwen35.ssm.group_count").and_then(|v| v.as_u32()),
+            Some(16)
+        );
+        assert_eq!(
+            m.get("qwen35.ssm.time_step_rank").and_then(|v| v.as_u32()),
+            Some(32)
+        );
+        assert_eq!(
+            m.get("qwen35.ssm.inner_size").and_then(|v| v.as_u32()),
+            Some(4096)
+        );
     }
 
     #[test]
@@ -458,7 +496,10 @@ mod tests {
             return;
         }
         let g = GgufFile::open(&p).expect("open gguf");
-        let info = g.tensors.get("output_norm.weight").expect("output_norm.weight");
+        let info = g
+            .tensors
+            .get("output_norm.weight")
+            .expect("output_norm.weight");
         assert_eq!(info.ggml_type, GgmlType::F32);
         assert_eq!(info.n_elements(), 2560);
         let bytes = g.tensor_bytes(info);
@@ -470,7 +511,10 @@ mod tests {
         eprintln!("output_norm: mean={mean:.4} min={min:.4} max={max:.4}");
         // RMSNorm weights are positive and O(1); loose bounds just to prove we read real data.
         assert!(min > 0.0, "output_norm weights should be positive");
-        assert!(mean > 0.1 && mean < 10.0, "output_norm mean out of plausible range: {mean}");
+        assert!(
+            mean > 0.1 && mean < 10.0,
+            "output_norm mean out of plausible range: {mean}"
+        );
     }
 
     /// Dequantize the first row of a real quantized tensor and return (mean, min, max, std, has_nan).
@@ -519,28 +563,41 @@ mod tests {
             GgmlType::Iq4Nl
         );
         let (mean, min, max, std, nan) = first_row_stats(&g, "blk.0.attn_qkv.weight");
-        eprintln!("IQ4_NL attn_qkv: mean={mean:.4} min={min:.4} max={max:.4} std={std:.4} nan={nan}");
+        eprintln!(
+            "IQ4_NL attn_qkv: mean={mean:.4} min={min:.4} max={max:.4} std={std:.4} nan={nan}"
+        );
         assert!(!nan, "IQ4_NL dequant produced NaN/Inf");
-        assert!(max < 5.0 && min > -5.0, "IQ4_NL values out of range: [{min}, {max}]");
+        assert!(
+            max < 5.0 && min > -5.0,
+            "IQ4_NL values out of range: [{min}, {max}]"
+        );
         assert!(std > 1e-3, "IQ4_NL std suspiciously low: {std}");
         // Q5_K: blk.25.ssm_out.weight, ne=[4096, 2560]
         assert_eq!(g.tensors["blk.25.ssm_out.weight"].ggml_type, GgmlType::Q5K);
         let (mean, min, max, std, nan) = first_row_stats(&g, "blk.25.ssm_out.weight");
-        eprintln!("Q5_K ssm_out:    mean={mean:.4} min={min:.4} max={max:.4} std={std:.4} nan={nan}");
+        eprintln!(
+            "Q5_K ssm_out:    mean={mean:.4} min={min:.4} max={max:.4} std={std:.4} nan={nan}"
+        );
         assert!(!nan, "Q5_K dequant produced NaN/Inf");
-        assert!(max < 5.0 && min > -5.0, "Q5_K values out of range: [{min}, {max}]");
+        assert!(
+            max < 5.0 && min > -5.0,
+            "Q5_K values out of range: [{min}, {max}]"
+        );
         assert!(std > 1e-3, "Q5_K std suspiciously low: {std}");
         // Q6_K: token_embd.weight, ne=[2560, 248320]
         assert_eq!(g.tensors["token_embd.weight"].ggml_type, GgmlType::Q6K);
         let (mean, min, max, std, nan) = first_row_stats(&g, "token_embd.weight");
-        eprintln!("Q6_K token_embd: mean={mean:.4} min={min:.4} max={max:.4} std={std:.4} nan={nan}");
+        eprintln!(
+            "Q6_K token_embd: mean={mean:.4} min={min:.4} max={max:.4} std={std:.4} nan={nan}"
+        );
         assert!(!nan, "Q6_K dequant produced NaN/Inf");
-        assert!(max < 5.0 && min > -5.0, "Q6_K values out of range: [{min}, {max}]");
+        assert!(
+            max < 5.0 && min > -5.0,
+            "Q6_K values out of range: [{min}, {max}]"
+        );
         assert!(std > 1e-3, "Q6_K std suspiciously low: {std}");
     }
 }
-
-
 
 #[cfg(test)]
 mod probe {
@@ -549,7 +606,9 @@ mod probe {
     #[test]
     fn print_raw_tensor_types() {
         let p = std::path::PathBuf::from("bin/Qwen3.5-4B-IQ4_NL.gguf");
-        if !p.exists() { return; }
+        if !p.exists() {
+            return;
+        }
         let g = GgufFile::open(&p).unwrap();
         // distinct raw type values -> (count, sample name)
         let mut by_type: BTreeMap<u32, (usize, String)> = Default::default();
@@ -560,10 +619,16 @@ mod probe {
         eprintln!("=== raw ggml_type distribution ===");
         for (raw, (c, sample)) in &by_type {
             let tname = match GgmlType::from(*raw) {
-                GgmlType::F32=>"F32",GgmlType::F16=>"F16",GgmlType::Q8_0=>"Q8_0",
-                GgmlType::Q5K=>"Q5_K",GgmlType::Q6K=>"Q6_K",GgmlType::Iq4Nl=>"IQ4_NL",
-                GgmlType::Iq4Xs=>"IQ4_XS",GgmlType::Q4K=>"Q4_K",GgmlType::Unknown=>"UNKNOWN",
-                _=>"other",
+                GgmlType::F32 => "F32",
+                GgmlType::F16 => "F16",
+                GgmlType::Q8_0 => "Q8_0",
+                GgmlType::Q5K => "Q5_K",
+                GgmlType::Q6K => "Q6_K",
+                GgmlType::Iq4Nl => "IQ4_NL",
+                GgmlType::Iq4Xs => "IQ4_XS",
+                GgmlType::Q4K => "Q4_K",
+                GgmlType::Unknown => "UNKNOWN",
+                _ => "other",
             };
             eprintln!("  raw={raw:3} -> {tname:8} count={c:3}  sample={sample}");
         }

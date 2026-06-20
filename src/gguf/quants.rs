@@ -30,25 +30,25 @@ pub const KVALUES_IQ4_NL: [i8; 16] = [
 #[repr(C, packed)]
 #[derive(Copy, Clone)]
 pub struct BlockQ8_0 {
-    pub d: f16,        // 2 bytes
-    pub qs: [i8; 32],  // 32 bytes  → 34 total
+    pub d: f16,       // 2 bytes
+    pub qs: [i8; 32], // 32 bytes  → 34 total
 }
 
 #[repr(C, packed)]
 #[derive(Copy, Clone)]
 pub struct BlockIq4Nl {
-    pub d: f16,        // 2 bytes
-    pub qs: [u8; 16],  // 16 bytes  → 18 total
+    pub d: f16,       // 2 bytes
+    pub qs: [u8; 16], // 16 bytes  → 18 total
 }
 
 #[repr(C, packed)]
 #[derive(Copy, Clone)]
 pub struct BlockQ5K {
-    pub d: f16,          // 2
-    pub dmin: f16,       // 2
-    pub scales: [u8; 12],// K_SCALE_SIZE is 8 in ggml, but block_q5_K uses 12 bytes here
-    pub qh: [u8; 32],    // QK_K/8
-    pub qs: [u8; 128],   // QK_K/2
+    pub d: f16,           // 2
+    pub dmin: f16,        // 2
+    pub scales: [u8; 12], // K_SCALE_SIZE is 8 in ggml, but block_q5_K uses 12 bytes here
+    pub qh: [u8; 32],     // QK_K/8
+    pub qs: [u8; 128],    // QK_K/2
 }
 
 #[repr(C, packed)]
@@ -174,7 +174,10 @@ pub fn dequantize_row(ty: GgmlType, bytes: &[u8], n: usize, out: &mut [f32]) {
         GgmlType::Iq4Nl => dequantize_row_iq4_nl(bytes, n, out),
         GgmlType::Unknown => panic!("dequantize_row: unknown ggml type"),
         // Types not present in Qwen3.5-4B-IQ4_NL.gguf; fail loudly if encountered.
-        other => unimplemented!("dequantize_row: ggml type {:?} not supported by this engine", other),
+        other => unimplemented!(
+            "dequantize_row: ggml type {:?} not supported by this engine",
+            other
+        ),
     }
 }
 
@@ -282,12 +285,14 @@ pub fn dequantize_row_q5_k(bytes: &[u8], n: usize, out: &mut [f32]) {
             let d2 = d * sc as f32;
             let m2 = min * m as f32;
             for l in 0..32usize {
-                out[y + l] = d1 * ((ql[qlp + l] & 0x0f) as f32 + if qh[l] & u1 != 0 { 16.0 } else { 0.0 })
+                out[y + l] = d1
+                    * ((ql[qlp + l] & 0x0f) as f32 + if qh[l] & u1 != 0 { 16.0 } else { 0.0 })
                     - m1;
             }
             y += 32;
             for l in 0..32usize {
-                out[y + l] = d2 * ((ql[qlp + l] >> 4) as f32 + if qh[l] & u2 != 0 { 16.0 } else { 0.0 })
+                out[y + l] = d2
+                    * ((ql[qlp + l] >> 4) as f32 + if qh[l] & u2 != 0 { 16.0 } else { 0.0 })
                     - m2;
             }
             y += 32;
@@ -362,7 +367,12 @@ mod tests {
         let mut out = [0f32; 32];
         dequantize_row_q8_0(&bytes, 32, &mut out);
         for i in 0..32 {
-            assert!(approx_eq(out[i], 0.5 * (i as f32 + 1.0)), "q8_0[{}]={}", i, out[i]);
+            assert!(
+                approx_eq(out[i], 0.5 * (i as f32 + 1.0)),
+                "q8_0[{}]={}",
+                i,
+                out[i]
+            );
         }
     }
 
@@ -393,7 +403,12 @@ mod tests {
         dequantize_row_iq4_nl(&bytes, 32, &mut out);
         for j in 0..16 {
             assert!(approx_eq(out[j], -127.0), "iq4nl low[{}]={}", j, out[j]);
-            assert!(approx_eq(out[j + 16], 113.0), "iq4nl high[{}]={}", j, out[j + 16]);
+            assert!(
+                approx_eq(out[j + 16], 113.0),
+                "iq4nl high[{}]={}",
+                j,
+                out[j + 16]
+            );
         }
     }
 

@@ -105,7 +105,7 @@ impl Engine {
         use mlx_rs::ops::indexing::*;
         let last = x.index(((t as i32 - 1)..(t as i32), ..)); // [1, n_embd]
         let normed = myops::rms_norm(&last, &self.model.output_norm, hp.rms_eps);
-        let logits = myops::linear(&normed, &self.model.token_embd); // [1, vocab]
+        let logits = self.model.lm_head(&normed); // [1, vocab]
         logits.eval().unwrap();
         logits
     }
@@ -149,10 +149,10 @@ impl Engine {
         hp: &HyperParams,
     ) -> Array {
         let t = h.shape()[0];
-        let qkv = myops::linear(h, &r.wqkv); // [T, 8192]
-        let z = myops::linear(h, &r.wqkv_gate); // [T, 4096]
-        let beta = myops::sigmoid(&myops::linear(h, &r.ssm_beta)); // [T, 32]
-        let alpha = myops::linear(h, &r.ssm_alpha); // [T, 32]
+        let qkv = r.wqkv.matmul(h); // [T, 8192]
+        let z = r.wqkv_gate.matmul(h); // [T, 4096]
+        let beta = myops::sigmoid(&r.ssm_beta.matmul(h)); // [T, 32]
+        let alpha = r.ssm_alpha.matmul(h); // [T, 32]
         let alpha_biased = ops::add(&alpha, &myops::f32(&r.ssm_dt_bias)).unwrap();
         let gate = ops::multiply(&myops::softplus(&alpha_biased), &myops::f32(&r.ssm_a)).unwrap();
 
@@ -171,7 +171,7 @@ impl Engine {
         let normed = myops::rms_norm(&core, &r.ssm_norm, hp.rms_eps);
         let gated = ops::multiply(&normed, &myops::silu(&z3)).unwrap();
         let flat = gated.reshape(&[t, n_v * dv]).unwrap(); // [T, 4096]
-        myops::linear(&flat, &r.ssm_out) // [T, 2560]
+        r.ssm_out.matmul(&flat) // [T, 2560]
     }
 
     fn full_attn_layer(
@@ -189,15 +189,15 @@ impl Engine {
         let n_head_kv = hp.n_head_kv as i32;
         let hd = hp.head_dim as i32;
 
-        let qg = myops::linear(h, &f.wq); // [T, 8192]
+        let qg = f.wq.matmul(h); // [T, 8192]
         let qg3 = qg.reshape(&[t, n_head, hd * 2]).unwrap(); // [T,16,512]
         let q = qg3.index((.., .., 0..hd)); // [T,16,256]
         let gate = qg3.index((.., .., hd..hd * 2)); // [T,16,256]
         let q = myops::rms_norm(&q, &f.attn_q_norm, hp.rms_eps);
 
-        let k = myops::linear(h, &f.wk).reshape(&[t, n_head_kv, hd]).unwrap();
+        let k = f.wk.matmul(h).reshape(&[t, n_head_kv, hd]).unwrap();
         let k = myops::rms_norm(&k, &f.attn_k_norm, hp.rms_eps);
-        let v = myops::linear(h, &f.wv).reshape(&[t, n_head_kv, hd]).unwrap();
+        let v = f.wv.matmul(h).reshape(&[t, n_head_kv, hd]).unwrap();
 
         let rope = RopeTable::new(positions, hp.n_rot, hp.rope_freq_base);
         let q = rope.apply(&q);
@@ -217,7 +217,7 @@ impl Engine {
         let gate_sig = myops::sigmoid(&gate);
         let attn = ops::multiply(&attn, &gate_sig).unwrap();
         let attn_flat = attn.reshape(&[t, n_head * hd]).unwrap(); // [T, 4096]
-        myops::linear(&attn_flat, &f.attn_output) // [T, 2560]
+        f.attn_output.matmul(&attn_flat) // [T, 2560]
     }
 }
 
@@ -246,7 +246,7 @@ fn post_attn_norm_of(layer: &Layer) -> &Array {
     }
 }
 
-fn ffn_of(layer: &Layer) -> (&Array, &Array, &Array) {
+fn ffn_of(layer: &Layer) -> (&crate::model::Weight, &crate::model::Weight, &crate::model::Weight) {
     match layer {
         Layer::Recurrent(r) => (&r.ffn_gate, &r.ffn_up, &r.ffn_down),
         Layer::FullAttn(f) => (&f.ffn_gate, &f.ffn_up, &f.ffn_down),

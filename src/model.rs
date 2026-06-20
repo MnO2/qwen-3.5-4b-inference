@@ -11,6 +11,100 @@ use crate::gguf::quants::{dequantize_row, GgmlType};
 use crate::gguf::reader::{GgufFile, TensorInfo};
 
 // ---------------------------------------------------------------------------
+// Weight: a matmul weight, either dense f16 or MLX group-quantized (Phase 3).
+// ---------------------------------------------------------------------------
+
+/// MLX group-quant config. `bits=0` keeps weights as dense f16 (the Phase-1/2 path).
+/// Overridable via `QWEN_QUANT_BITS` (0 | 4 | 8) and `QWEN_QUANT_GROUP`.
+pub fn quant_config() -> (i32, i32) {
+    let bits = std::env::var("QWEN_QUANT_BITS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(8);
+    let group = std::env::var("QWEN_QUANT_GROUP")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(64);
+    (bits, group)
+}
+
+/// A linear-projection weight stored as ggml ne=[in, out] → MLX [out, in].
+pub enum Weight {
+    /// Dense f16 [out, in].
+    F16(Array),
+    /// MLX group-quantized (packed weights + per-group scales/biases).
+    Quant {
+        wq: Array,
+        scales: Array,
+        biases: Array,
+        group_size: i32,
+        bits: i32,
+    },
+}
+
+impl Weight {
+    /// Quantize a dense f16 [out, in] weight (or keep f16 if `bits == 0`). Evaluates eagerly so
+    /// the f16 source is released (keeps peak load memory bounded).
+    pub fn load(w_f16: Array, bits: i32, group_size: i32) -> Self {
+        if bits == 0 {
+            Weight::F16(w_f16)
+        } else {
+            let (wq, scales, biases) =
+                mlx_rs::ops::quantize(&w_f16, group_size, bits).expect("quantize");
+            wq.eval().unwrap();
+            scales.eval().unwrap();
+            biases.eval().unwrap();
+            Weight::Quant {
+                wq,
+                scales,
+                biases,
+                group_size,
+                bits,
+            }
+        }
+    }
+
+    /// Linear projection `y = x @ W^T`, f32 in/out (matmul in f16/quantized, accumulated higher).
+    pub fn matmul(&self, x: &Array) -> Array {
+        let xc = x.as_type::<f16>().unwrap();
+        let y = match self {
+            Weight::F16(w) => {
+                let wt = w.transpose_axes(&[1, 0]).unwrap();
+                xc.matmul(&wt).unwrap()
+            }
+            Weight::Quant {
+                wq,
+                scales,
+                biases,
+                group_size,
+                bits,
+            } => mlx_rs::ops::quantized_matmul(&xc, wq, scales, biases, true, *group_size, *bits)
+                .unwrap(),
+        };
+        y.as_type::<f32>().unwrap()
+    }
+
+    /// Gather rows by index → f16 [n, in] (embedding lookup; dequantizes only the gathered rows).
+    pub fn gather_rows(&self, ids: &Array) -> Array {
+        match self {
+            Weight::F16(w) => w.take_axis(ids, 0).unwrap(),
+            Weight::Quant {
+                wq,
+                scales,
+                biases,
+                group_size,
+                bits,
+            } => {
+                let wqg = wq.take_axis(ids, 0).unwrap();
+                let sg = scales.take_axis(ids, 0).unwrap();
+                let bg = biases.take_axis(ids, 0).unwrap();
+                mlx_rs::ops::dequantize(&wqg, &sg, &bg, *group_size, *bits).unwrap()
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Hyperparameters (read from GGUF metadata, verified against the real file)
 // ---------------------------------------------------------------------------
 
@@ -67,34 +161,34 @@ impl HyperParams {
 /// Weights for a recurrent (Gated DeltaNet) layer.
 pub struct RecurrentLayer {
     pub attn_norm: Array,      // [2560] f32
-    pub wqkv: Array,           // [8192, 2560] (out=8192, in=2560)
-    pub wqkv_gate: Array,      // [4096, 2560] (z gate)
-    pub ssm_beta: Array,       // [32, 2560]
-    pub ssm_alpha: Array,      // [32, 2560]
+    pub wqkv: Weight,          // [8192, 2560] (out=8192, in=2560)
+    pub wqkv_gate: Weight,     // [4096, 2560] (z gate)
+    pub ssm_beta: Weight,      // [32, 2560]
+    pub ssm_alpha: Weight,     // [32, 2560]
     pub ssm_a: Array,          // [32] (decay, A_NOSCAN)
     pub ssm_dt_bias: Array,    // [32]
     pub ssm_conv1d: Array,     // [8192, 4] (channels, d_conv) — transposed from ggml [4, 8192]
     pub ssm_norm: Array,       // [128]
-    pub ssm_out: Array,        // [2560, 4096] (out=2560, in=4096)
+    pub ssm_out: Weight,       // [2560, 4096] (out=2560, in=4096)
     pub post_attn_norm: Array, // [2560]
-    pub ffn_gate: Array,       // [9216, 2560]
-    pub ffn_up: Array,         // [9216, 2560]
-    pub ffn_down: Array,       // [2560, 9216]
+    pub ffn_gate: Weight,      // [9216, 2560]
+    pub ffn_up: Weight,        // [9216, 2560]
+    pub ffn_down: Weight,      // [2560, 9216]
 }
 
 /// Weights for a full-attention (GQA + MRoPE) layer.
 pub struct FullAttnLayer {
     pub attn_norm: Array,      // [2560]
-    pub wq: Array,             // [8192, 2560] (out=8192=16*256*2, in=2560)
-    pub wk: Array,             // [1024, 2560] (out=4*256, in=2560)
-    pub wv: Array,             // [1024, 2560]
+    pub wq: Weight,            // [8192, 2560] (out=8192=16*256*2, in=2560)
+    pub wk: Weight,            // [1024, 2560] (out=4*256, in=2560)
+    pub wv: Weight,            // [1024, 2560]
     pub attn_q_norm: Array,    // [256]
     pub attn_k_norm: Array,    // [256]
-    pub attn_output: Array,    // [2560, 4096] (out=2560, in=4096=16*256)
+    pub attn_output: Weight,   // [2560, 4096] (out=2560, in=4096=16*256)
     pub post_attn_norm: Array, // [2560]
-    pub ffn_gate: Array,       // [9216, 2560]
-    pub ffn_up: Array,         // [9216, 2560]
-    pub ffn_down: Array,       // [2560, 9216]
+    pub ffn_gate: Weight,      // [9216, 2560]
+    pub ffn_up: Weight,        // [9216, 2560]
+    pub ffn_down: Weight,      // [2560, 9216]
 }
 
 pub enum Layer {
@@ -104,7 +198,7 @@ pub enum Layer {
 
 pub struct ModelWeights {
     pub hparams: HyperParams,
-    pub token_embd: Array, // [248320, 2560] (vocab, n_embd) — for embedding lookup + tied lm_head
+    pub token_embd: Weight, // [248320, 2560] (vocab, n_embd) — embedding lookup + tied lm_head
     pub output_norm: Array, // [2560]
     pub layers: Vec<Layer>,
 }
@@ -198,7 +292,19 @@ impl ModelWeights {
             hp.eos_token_id = v;
         }
 
-        let token_embd = load_tensor(g, get(g, "token_embd.weight")); // [vocab, n_embd]
+        let (bits, group) = quant_config();
+        eprintln!(
+            "weights: {}",
+            if bits == 0 {
+                "f16 dense".to_string()
+            } else {
+                format!("MLX {bits}-bit group-quant (group {group})")
+            }
+        );
+        // Load a matmul weight: dequant → f16 → (optionally) MLX group-quantize.
+        let mw = |info: &TensorInfo| Weight::load(load_tensor(g, info), bits, group);
+
+        let token_embd = mw(get(g, "token_embd.weight")); // [vocab, n_embd]
         let output_norm = load_tensor_f32(g, get(g, "output_norm.weight"));
 
         let mut layers = Vec::with_capacity(hp.n_layer);
@@ -207,41 +313,41 @@ impl ModelWeights {
             if hp.is_recurrent(il) {
                 layers.push(Layer::Recurrent(RecurrentLayer {
                     attn_norm: load_tensor_f32(g, get(g, &format!("{pfx}attn_norm.weight"))),
-                    wqkv: load_tensor(g, get(g, &format!("{pfx}attn_qkv.weight"))),
-                    wqkv_gate: load_tensor(g, get(g, &format!("{pfx}attn_gate.weight"))),
-                    ssm_beta: load_tensor(g, get(g, &format!("{pfx}ssm_beta.weight"))),
-                    ssm_alpha: load_tensor(g, get(g, &format!("{pfx}ssm_alpha.weight"))),
+                    wqkv: mw(get(g, &format!("{pfx}attn_qkv.weight"))),
+                    wqkv_gate: mw(get(g, &format!("{pfx}attn_gate.weight"))),
+                    ssm_beta: mw(get(g, &format!("{pfx}ssm_beta.weight"))),
+                    ssm_alpha: mw(get(g, &format!("{pfx}ssm_alpha.weight"))),
                     ssm_a: load_tensor_f32(g, get(g, &format!("{pfx}ssm_a"))),
                     ssm_dt_bias: load_tensor_f32(g, get(g, &format!("{pfx}ssm_dt.bias"))),
                     // ggml ne=[d_conv=4, channels=8192] → MLX-reversed [8192, 4] = [channel, k].
                     // The per-token depthwise conv step indexes it directly as [channel, k].
                     ssm_conv1d: load_tensor_f32(g, get(g, &format!("{pfx}ssm_conv1d.weight"))),
                     ssm_norm: load_tensor_f32(g, get(g, &format!("{pfx}ssm_norm.weight"))),
-                    ssm_out: load_tensor(g, get(g, &format!("{pfx}ssm_out.weight"))),
+                    ssm_out: mw(get(g, &format!("{pfx}ssm_out.weight"))),
                     post_attn_norm: load_tensor_f32(
                         g,
                         get(g, &format!("{pfx}post_attention_norm.weight")),
                     ),
-                    ffn_gate: load_tensor(g, get(g, &format!("{pfx}ffn_gate.weight"))),
-                    ffn_up: load_tensor(g, get(g, &format!("{pfx}ffn_up.weight"))),
-                    ffn_down: load_tensor(g, get(g, &format!("{pfx}ffn_down.weight"))),
+                    ffn_gate: mw(get(g, &format!("{pfx}ffn_gate.weight"))),
+                    ffn_up: mw(get(g, &format!("{pfx}ffn_up.weight"))),
+                    ffn_down: mw(get(g, &format!("{pfx}ffn_down.weight"))),
                 }));
             } else {
                 layers.push(Layer::FullAttn(FullAttnLayer {
                     attn_norm: load_tensor_f32(g, get(g, &format!("{pfx}attn_norm.weight"))),
-                    wq: load_tensor(g, get(g, &format!("{pfx}attn_q.weight"))),
-                    wk: load_tensor(g, get(g, &format!("{pfx}attn_k.weight"))),
-                    wv: load_tensor(g, get(g, &format!("{pfx}attn_v.weight"))),
+                    wq: mw(get(g, &format!("{pfx}attn_q.weight"))),
+                    wk: mw(get(g, &format!("{pfx}attn_k.weight"))),
+                    wv: mw(get(g, &format!("{pfx}attn_v.weight"))),
                     attn_q_norm: load_tensor_f32(g, get(g, &format!("{pfx}attn_q_norm.weight"))),
                     attn_k_norm: load_tensor_f32(g, get(g, &format!("{pfx}attn_k_norm.weight"))),
-                    attn_output: load_tensor(g, get(g, &format!("{pfx}attn_output.weight"))),
+                    attn_output: mw(get(g, &format!("{pfx}attn_output.weight"))),
                     post_attn_norm: load_tensor_f32(
                         g,
                         get(g, &format!("{pfx}post_attention_norm.weight")),
                     ),
-                    ffn_gate: load_tensor(g, get(g, &format!("{pfx}ffn_gate.weight"))),
-                    ffn_up: load_tensor(g, get(g, &format!("{pfx}ffn_up.weight"))),
-                    ffn_down: load_tensor(g, get(g, &format!("{pfx}ffn_down.weight"))),
+                    ffn_gate: mw(get(g, &format!("{pfx}ffn_gate.weight"))),
+                    ffn_up: mw(get(g, &format!("{pfx}ffn_up.weight"))),
+                    ffn_down: mw(get(g, &format!("{pfx}ffn_down.weight"))),
                 }));
             }
         }
@@ -254,19 +360,16 @@ impl ModelWeights {
         }
     }
 
-    /// Embedding lookup: token_ids → [n_tokens, n_embd].
-    /// token_embd is [vocab, n_embd]; we gather rows by token id.
+    /// Embedding lookup: token_ids → [n_tokens, n_embd] (f16). Gathers (and dequantizes only the
+    /// gathered) rows of token_embd.
     pub fn embed(&self, token_ids: &[u32]) -> Array {
         let ids: Vec<i32> = token_ids.iter().map(|t| *t as i32).collect();
         let ids_arr = Array::from_slice(&ids, &[ids.len() as i32]);
-        self.token_embd.take_axis(&ids_arr, 0).unwrap()
+        self.token_embd.gather_rows(&ids_arr)
     }
 
-    /// Tied LM head: logits = h @ token_embd^T → [n_tokens, vocab].
+    /// Tied LM head: logits = h @ token_embd^T → [n_tokens, vocab] (f32).
     pub fn lm_head(&self, h: &Array) -> Array {
-        // token_embd is [vocab, n_embd]; h is [n_tokens, n_embd].
-        // logits = h @ token_embd^T = [n_tokens, n_embd] @ [n_embd, vocab] = [n_tokens, vocab]
-        let et = self.token_embd.transpose_axes(&[1, 0]).unwrap(); // [n_embd, vocab]
-        h.matmul(&et).unwrap()
+        self.token_embd.matmul(h)
     }
 }

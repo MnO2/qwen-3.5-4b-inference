@@ -91,10 +91,15 @@ pub fn softplus(x: &Array) -> Array {
     mlx_rs::nn::softplus(&f32(x)).unwrap()
 }
 
-/// SwiGLU FFN: `down(silu(gate(h)) * up(h))`. All matmuls via `linear`.
-pub fn swiglu_ffn(h: &Array, gate_w: &Array, up_w: &Array, down_w: &Array) -> Array {
-    let gate = linear(h, gate_w);
-    let up = linear(h, up_w);
+/// SwiGLU FFN: `down(silu(gate(h)) * up(h))`.
+pub fn swiglu_ffn(
+    h: &Array,
+    gate_w: &crate::model::Weight,
+    up_w: &crate::model::Weight,
+    down_w: &crate::model::Weight,
+) -> Array {
+    let gate = gate_w.matmul(h);
+    let up = up_w.matmul(h);
     let act = ops::multiply(&silu(&gate), &up).unwrap();
-    linear(&act, down_w)
+    down_w.matmul(&act)
 }

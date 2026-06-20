@@ -32,6 +32,14 @@ pub fn run(engine: &Engine, tok: &Tokenizer, prompt: &str, n_predict: usize) {
         "bench: prompt_tokens={prompt_n}, n_predict={n_predict}\n  prompt: {prompt:?}"
     );
 
+    // Warm up MLX Metal kernels (first call compiles them) so timings are steady-state.
+    {
+        let mut warm = Session::new(engine.hparams());
+        let l = engine.forward(&mut warm, &prompt_ids);
+        let _ = crate::engine::sampler::sample(&l, &params, &mut crate::engine::sampler::Rng::new(0));
+        let _ = engine.forward(&mut warm, &[prompt_ids[0]]);
+    }
+
     let mut session = Session::new(engine.hparams());
     let mut rng = crate::engine::sampler::Rng::new(0);
 

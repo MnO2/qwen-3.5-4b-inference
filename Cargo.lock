@@ -479,6 +479,7 @@ dependencies = [
  "half",
  "memmap2",
  "mlx-rs",
+ "mlx-sys",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@
 //!   (default) `validate` — greedy-generate the golden raw prompts and diff token streams.
 //!   `chat`               — interactive REPL.
 
+mod bench;
 mod chatml;
 mod engine;
 mod gguf;
@@ -34,9 +35,13 @@ fn main() {
             let addr = args.next().unwrap_or_else(|| DEFAULT_ADDR.to_string());
             cmd_serve(&model_path, &addr);
         }
+        "bench" => {
+            let n: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(64);
+            cmd_bench(&model_path, n);
+        }
         other => {
             eprintln!(
-                "unknown subcommand: {other}\nusage: qwen35 [validate|chat|serve] [model.gguf] [addr]"
+                "unknown subcommand: {other}\nusage: qwen35 [validate|chat|serve|bench] [model.gguf] [addr|n]"
             );
             std::process::exit(2);
         }
@@ -138,4 +143,14 @@ fn cmd_chat(model_path: &str) {
 fn cmd_serve(model_path: &str, addr: &str) {
     let (engine, tok) = load(model_path);
     server::serve(engine, std::sync::Arc::new(tok), addr, DEFAULT_MAX_CTX);
+}
+
+fn cmd_bench(model_path: &str, n_predict: usize) {
+    let (engine, tok) = load(model_path);
+    bench::run(
+        &engine,
+        &tok,
+        "Write a short story about a robot learning to paint.",
+        n_predict,
+    );
 }

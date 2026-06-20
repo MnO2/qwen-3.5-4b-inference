@@ -7,6 +7,8 @@
 
 use mlx_rs::{ops, Array};
 
+pub mod sampler;
+
 use crate::model::{HyperParams, Layer, ModelWeights};
 use crate::ops as myops;
 use crate::ops::attention::gqa_attention;
@@ -106,6 +108,36 @@ impl Engine {
         let logits = myops::linear(&normed, &self.model.token_embd); // [1, vocab]
         logits.eval().unwrap();
         logits
+    }
+
+    /// Stream a generation: prefill `prompt_ids`, then sample up to `max_new` tokens, invoking
+    /// `on_token(id)` for each (return `false` to stop early). Stops on any id in `stop_ids` or
+    /// when `max_new` is reached. Returns the number of tokens emitted. The stop token is **not**
+    /// passed to the callback. `rng` carries the sampling RNG state across tokens.
+    pub fn generate(
+        &self,
+        session: &mut Session,
+        prompt_ids: &[u32],
+        params: &sampler::SamplingParams,
+        max_new: usize,
+        stop_ids: &[u32],
+        on_token: &mut dyn FnMut(u32) -> bool,
+    ) -> usize {
+        let mut rng = sampler::Rng::new(params.seed);
+        let mut logits = self.forward(session, prompt_ids);
+        let mut n = 0;
+        for _ in 0..max_new {
+            let next = sampler::sample(&logits, params, &mut rng);
+            if stop_ids.contains(&next) {
+                break;
+            }
+            n += 1;
+            if !on_token(next) {
+                break;
+            }
+            logits = self.forward(session, &[next]);
+        }
+        n
     }
 
     fn recurrent_layer(

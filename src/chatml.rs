@@ -8,7 +8,8 @@
 
 use std::io::{self, Write};
 
-use crate::engine::{greedy, Engine, Session};
+use crate::engine::sampler::SamplingParams;
+use crate::engine::{Engine, Session};
 use crate::tokenizer::Tokenizer;
 
 const MAX_NEW_TOKENS: usize = 2048;
@@ -36,21 +37,19 @@ fn render(messages: &[Message], thinking: bool) -> String {
     s
 }
 
-/// Greedy-generate an assistant turn, stopping at `<|im_end|>` or eos. Returns decoded text.
-fn generate_turn(engine: &Engine, tok: &Tokenizer, prompt: &str) -> String {
+/// Sample an assistant turn, stopping at `<|im_end|>` or eos. Streams to stdout, returns the text.
+fn generate_turn(engine: &Engine, tok: &Tokenizer, prompt: &str, params: &SamplingParams) -> String {
     let mut session = Session::new(engine.hparams());
     let ids = tok.encode(prompt);
     let eos = engine.hparams().eos_token_id;
-    let im_end = tok.special_tokens.get("<|im_end|>").copied();
+    let mut stop_ids = vec![eos];
+    if let Some(im_end) = tok.special_tokens.get("<|im_end|>").copied() {
+        stop_ids.push(im_end);
+    }
 
-    let mut logits = engine.forward(&mut session, &ids);
     let mut generated: Vec<u32> = Vec::new();
     let mut printed_len = 0usize;
-    for _ in 0..MAX_NEW_TOKENS {
-        let next = greedy(&logits);
-        if next == eos || Some(next) == im_end {
-            break;
-        }
+    engine.generate(&mut session, &ids, params, MAX_NEW_TOKENS, &stop_ids, &mut |next| {
         generated.push(next);
         // incremental decode: print only the newly-decodable suffix
         let text = tok.decode(&generated);
@@ -59,8 +58,8 @@ fn generate_turn(engine: &Engine, tok: &Tokenizer, prompt: &str) -> String {
             io::stdout().flush().ok();
             printed_len = text.len();
         }
-        logits = engine.forward(&mut session, &[next]);
-    }
+        true
+    });
     println!();
     tok.decode(&generated)
 }
@@ -69,6 +68,8 @@ fn generate_turn(engine: &Engine, tok: &Tokenizer, prompt: &str) -> String {
 pub fn repl(engine: &Engine, tok: &Tokenizer) {
     let mut messages: Vec<Message> = Vec::new();
     let mut thinking = true;
+    let mut params = SamplingParams::default();
+    let mut turn: u64 = 0;
     println!("qwen35 chat — /think on|off, /reset, /exit. Thinking is {}.", if thinking { "on" } else { "off" });
 
     let stdin = io::stdin();
@@ -105,7 +106,9 @@ pub fn repl(engine: &Engine, tok: &Tokenizer) {
             content: line,
         });
         let prompt = render(&messages, thinking);
-        let reply = generate_turn(engine, tok, &prompt);
+        params.seed = turn;
+        turn += 1;
+        let reply = generate_turn(engine, tok, &prompt, &params);
         messages.push(Message {
             role: "assistant".to_string(),
             content: reply,

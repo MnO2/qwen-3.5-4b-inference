@@ -11,7 +11,8 @@ mod model;
 mod ops;
 mod tokenizer;
 
-use engine::{greedy, Engine, Session};
+use engine::sampler::SamplingParams;
+use engine::{Engine, Session};
 use gguf::reader::GgufFile;
 use model::ModelWeights;
 use tokenizer::Tokenizer;
@@ -52,17 +53,19 @@ fn load(model_path: &str) -> (Engine, Tokenizer) {
 fn generate_greedy(engine: &Engine, tok: &Tokenizer, prompt: &str, n: usize) -> Vec<u32> {
     let mut session = Session::new(engine.hparams());
     let prompt_ids = tok.encode(prompt);
-    let mut logits = engine.forward(&mut session, &prompt_ids);
     let eos = engine.hparams().eos_token_id;
     let mut out = Vec::with_capacity(n);
-    for _ in 0..n {
-        let next = greedy(&logits);
-        if next == eos {
-            break;
-        }
-        out.push(next);
-        logits = engine.forward(&mut session, &[next]);
-    }
+    engine.generate(
+        &mut session,
+        &prompt_ids,
+        &SamplingParams::greedy(),
+        n,
+        &[eos],
+        &mut |tok| {
+            out.push(tok);
+            true
+        },
+    );
     out
 }
 
